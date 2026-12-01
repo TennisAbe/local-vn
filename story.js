@@ -69,46 +69,17 @@ export function validateBlocks(reply) {
   });
 }
 
-export async function generateReply(session, turns, input, attempt, config) {
-  if (!config.model) {
-    const replies = [
-      'わらわが戻ったのは夜明け前じゃ。若様、この書を見ていただけるか？',
-      '若様、話はゆっくり聞こう。わらわが持ち帰った書にも、妙な書き込みがあってな。',
-      'わらわも気になっておった。若様、まずこの頁を開いてみよう。',
-    ];
-    return { model: 'デモ応答', blocks: [
-      { kind: 'narration', text: 'シュカは古びた本に栞を挟み、静かに閉じる。' },
-      { kind: 'speech', speaker: 'shuka', text: replies[(turns.length + attempt) % replies.length] },
-    ] };
-  }
-
+async function requestBlocks(config, messages, signal) {
   let response;
   try {
     response = await fetch(new URL('/api/chat', config.ollamaUrl), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(90000),
+      signal,
       body: JSON.stringify({
         model: config.model, stream: false, think: false, format: replyFormat,
         options: { num_ctx: 4096, num_predict: 450, temperature: 0.7 },
-        messages: [
-          { role: 'system', content: [
-            '日本語のビジュアルノベル NOCTALITH の進行役です。',
-            'シュカの設定を優先します。' + cast.shuka.profile,
-            '主人公の発言・行動・内心を新しく決めないでください。ユーザーの地の文は既に確定した描写です。',
-            '短い台詞や地の文を、時系列に沿って JSON の blocks として返してください。',
-            '台詞はシュカのみで kind=speech、地の文は kind=narration です。各ブロックには kind と text を入れてください。',
-            '出力例: {"blocks":[{"kind":"speech","text":"おはよう、若様。"}]}',
-          ].join('\n') },
-          { role: 'user', content: JSON.stringify({
-            title: session.title, protagonist: session.protagonist,
-            scene: session.scene,
-            history: turns.slice(-4).map(({ input, blocks }) => ({
-              input, blocks: blocks.map(({ kind, text }) => ({ kind, text })),
-            })),
-            input,
-          }) },
-        ],
+        messages,
       }),
     });
   } catch {
@@ -122,5 +93,66 @@ export async function generateReply(session, turns, input, attempt, config) {
   } catch {
     throw new Error('Ollama の返信が JSON 形式ではありません。');
   }
-  return { model: config.model, blocks: validateBlocks(reply) };
+  return validateBlocks(reply);
+}
+
+function normalizeText(text) {
+  return text.normalize('NFKC').replace(/[\s\p{P}]+/gu, '');
+}
+
+function replyText(blocks) {
+  const speech = blocks.filter(block => block.kind === 'speech');
+  return normalizeText((speech.length ? speech : blocks).map(block => block.text).join(''));
+}
+
+export async function generateReply(session, turns, input, attempt, config) {
+  if (!config.model) {
+    const replies = [
+      'わらわが戻ったのは夜明け前じゃ。若様、この書を見ていただけるか？',
+      '若様、話はゆっくり聞こう。わらわが持ち帰った書にも、妙な書き込みがあってな。',
+      'わらわも気になっておった。若様、まずこの頁を開いてみよう。',
+    ];
+    return { model: 'デモ応答', blocks: [
+      { kind: 'narration', text: 'シュカは古びた本に栞を挟み、静かに閉じる。' },
+      { kind: 'speech', speaker: 'shuka', text: replies[(turns.length + attempt) % replies.length] },
+    ] };
+  }
+
+  const recent = turns.slice(-3);
+  const previous = recent.at(-1);
+  const inputText = parts => parts.map(part => [part.kind, normalizeText(part.text)]);
+  const inputChanged = previous && JSON.stringify(inputText(input)) !== JSON.stringify(inputText(previous.input));
+  const repeated = blocks => inputChanged && replyText(blocks) === replyText(previous.blocks);
+  const seen = new Set();
+  const history = recent.toReversed().map(turn => ({
+    input: turn.input,
+    blocks: turn.blocks.flatMap(({ kind, text }) => {
+      const key = kind + ':' + normalizeText(text);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ kind, text }];
+    }),
+  })).reverse();
+  const instructions = [
+    '日本語のビジュアルノベル NOCTALITH の進行役です。',
+    'シュカの設定を優先します。' + cast.shuka.profile,
+    '今回の入力（latestInput）に直接応じてください。質問には具体的に答え、提案や話題の変更にはその内容に触れて反応してください。',
+    '過去のやり取り（history）は状況の把握に使い、前と同じ台詞や情景描写の繰り返しは避けてください。必要なときだけ短い地の文を加えてください。',
+    '主人公の発言・行動・内心を新しく決めないでください。ユーザーの地の文は既に確定した描写です。',
+    'JSON の blocks に短い台詞や地の文を時系列で入れてください。各ブロックは kind と text を持ちます。シュカの台詞は speech、地の文は narration です。',
+  ];
+  const latest = { role: 'user', content: JSON.stringify({
+    title: session.title, protagonist: session.protagonist, scene: session.scene, history, latestInput: input,
+  }) };
+  const signal = AbortSignal.timeout(90000);
+  let blocks = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, latest], signal);
+  if (repeated(blocks)) {
+    instructions.push('直前と同じ返信が生成されました。今回の入力に含まれる具体的な話題に合わせて、新しい返信を返してください。');
+    blocks = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, latest], signal);
+    if (repeated(blocks)) throw new Error('直前と同じ返信が続いたため、保存しませんでした。入力はそのまま再送信できます。');
+  }
+  if (inputChanged && blocks.some(block => block.kind === 'speech')) {
+    blocks = blocks.filter(block => block.kind !== 'narration' || !seen.has('narration:' + normalizeText(block.text)));
+  }
+  return { model: config.model, blocks };
 }
