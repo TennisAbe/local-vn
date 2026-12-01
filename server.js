@@ -33,7 +33,12 @@ const pending = new Map();
 function newSession(id, title, protagonist, scene, intro = []) {
   return { id, title, protagonist, scene, intro, turns: [], cursor: 0, updatedAt: new Date().toISOString() };
 }
-insert.run('dawn', JSON.stringify(newSession('dawn', '夜明けの書庫', '若様', opening, initialBlocks)));
+insert.run('dawn', JSON.stringify(newSession('dawn', '夜明けの書庫', cast.protagonist.name, opening, initialBlocks)));
+db.prepare(`
+  UPDATE sessions
+  SET state = json_set(state, '$.protagonist', ?), revision = revision + 1
+  WHERE id = 'dawn' AND json_extract(state, '$.protagonist') = '若様'
+`).run(cast.protagonist.name);
 
 class RequestError extends Error {
   constructor(status, message) {

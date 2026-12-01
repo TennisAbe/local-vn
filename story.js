@@ -1,5 +1,5 @@
 export const cast = {
-  protagonist: { name: '主人公' },
+  protagonist: { name: 'ミカド' },
   shuka: { name: 'シュカ', profile: '一人称は「わらわ」。主人公を必ず「若様」と呼ぶ。' },
 };
 
@@ -100,9 +100,8 @@ function normalizeText(text) {
   return text.normalize('NFKC').replace(/[\s\p{P}]+/gu, '');
 }
 
-function replyText(blocks) {
-  const speech = blocks.filter(block => block.kind === 'speech');
-  return normalizeText((speech.length ? speech : blocks).map(block => block.text).join(''));
+function blockKey({ kind, text }) {
+  return kind + ':' + normalizeText(text);
 }
 
 export async function generateReply(session, turns, input, attempt, config) {
@@ -119,40 +118,39 @@ export async function generateReply(session, turns, input, attempt, config) {
   }
 
   const recent = turns.slice(-3);
-  const previous = recent.at(-1);
-  const inputText = parts => parts.map(part => [part.kind, normalizeText(part.text)]);
-  const inputChanged = previous && JSON.stringify(inputText(input)) !== JSON.stringify(inputText(previous.input));
-  const repeated = blocks => inputChanged && replyText(blocks) === replyText(previous.blocks);
-  const seen = new Set();
-  const history = recent.toReversed().map(turn => ({
-    input: turn.input,
-    blocks: turn.blocks.flatMap(({ kind, text }) => {
-      const key = kind + ':' + normalizeText(text);
-      if (seen.has(key)) return [];
+  const protagonistText = new Set([...recent.flatMap(turn => turn.input), ...input].map(block => normalizeText(block.text)));
+  const seen = new Set((session.intro ?? []).map(blockKey));
+  const history = recent.flatMap(turn => {
+    const blocks = turn.blocks.filter(block => {
+      const key = blockKey(block);
+      if (seen.has(key) || protagonistText.has(normalizeText(block.text))) return false;
       seen.add(key);
-      return [{ kind, text }];
-    }),
-  })).reverse();
+      return true;
+    }).map(({ kind, text }) => ({ kind, text }));
+    if (!blocks.length) return [];
+    return [
+      { role: 'user', content: JSON.stringify(turn.input) },
+      { role: 'assistant', content: JSON.stringify({ blocks }) },
+    ];
+  });
+  const protagonist = session.protagonist ?? cast.protagonist.name;
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
-    'シュカの設定を優先します。' + cast.shuka.profile,
-    '今回の入力（latestInput）に直接応じてください。質問には具体的に答え、提案や話題の変更にはその内容に触れて反応してください。',
-    '過去のやり取り（history）は状況の把握に使い、前と同じ台詞や情景描写の繰り返しは避けてください。必要なときだけ短い地の文を加えてください。',
-    '主人公の発言・行動・内心を新しく決めないでください。ユーザーの地の文は既に確定した描写です。',
-    'JSON の blocks に短い台詞や地の文を時系列で入れてください。各ブロックは kind と text を持ちます。シュカの台詞は speech、地の文は narration です。',
+    '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene: session.scene }),
+    'user は主人公の入力です。主人公の名前は舞台設定の protagonist です。「若様」はシュカが主人公に使う呼び名です。' + cast.shuka.profile,
+    '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
+    '過去の会話や最後の user の言葉を転載しないでください。主人公の発言・行動・内心を追加しないでください。',
+    'JSON の blocks に新しいシュカの台詞（kind=speech）と、必要な場合だけ短い三人称の地の文（kind=narration）を入れてください。各ブロックには kind と text を入れます。',
   ];
-  const latest = { role: 'user', content: JSON.stringify({
-    title: session.title, protagonist: session.protagonist, scene: session.scene, history, latestInput: input,
-  }) };
+  const latest = { role: 'user', content: JSON.stringify(input) };
   const signal = AbortSignal.timeout(90000);
-  let blocks = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, latest], signal);
-  if (repeated(blocks)) {
-    instructions.push('直前と同じ返信が生成されました。今回の入力に含まれる具体的な話題に合わせて、新しい返信を返してください。');
-    blocks = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, latest], signal);
-    if (repeated(blocks)) throw new Error('直前と同じ返信が続いたため、保存しませんでした。入力はそのまま再送信できます。');
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const requested = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history, latest], signal);
+    const blocks = requested.filter(block => !seen.has(blockKey(block)) && !protagonistText.has(normalizeText(block.text)));
+    const removedAllSpeech = requested.some(block => block.kind === 'speech') && !blocks.some(block => block.kind === 'speech');
+    if (blocks.length && !removedAllSpeech) return { model: config.model, blocks };
+    instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しいシュカの台詞を返してください。');
   }
-  if (inputChanged && blocks.some(block => block.kind === 'speech')) {
-    blocks = blocks.filter(block => block.kind !== 'narration' || !seen.has('narration:' + normalizeText(block.text)));
-  }
-  return { model: config.model, blocks };
+  throw new Error('過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。');
 }
