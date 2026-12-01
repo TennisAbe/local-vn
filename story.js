@@ -137,9 +137,12 @@ export async function generateReply(session, turns, input, attempt, config) {
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene: session.scene }),
-    'user は主人公の入力です。主人公の名前は舞台設定の protagonist です。「若様」はシュカが主人公に使う呼び名です。' + cast.shuka.profile,
+    'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。「若様」はシュカが主人公に使う呼び名です。' + cast.shuka.profile,
+    '台詞での誘いや提案には、シュカ自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
+    '地の文に完了した出来事が書かれていれば、過去の返答と違っていても、今回起きた事実として受け取ってください。出来事をもう一度演じたり、起きなかったことにしたりせず、その直後の反応から続けてください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
     '過去の会話や最後の user の言葉を転載しないでください。主人公の発言・行動・内心を追加しないでください。',
+    'シュカの台詞は「来たか、若様。」のように簡潔な口調を基準にし、明示されていない役目や義務を新しく作って返答の理由にしないでください。',
     'JSON の blocks に新しいシュカの台詞（kind=speech）と、必要な場合だけ短い三人称の地の文（kind=narration）を入れてください。各ブロックには kind と text を入れます。',
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
