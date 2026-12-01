@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101416">
+  <title>NOCTALITH</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a href="#" id="home" class="brand" aria-label="NOCTALITH シナリオ一覧">
+      <span class="brand-mark" aria-hidden="true">✧</span><span>NOCTALITH</span>
+    </a>
+    <div class="top-actions">
+      <span class="model"><span></span><span id="model-label">接続確認中</span></span>
+      <button type="button" id="history-button" hidden>履歴</button>
+      <button type="button" id="scene-button" hidden>場面設定</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="list-view" aria-labelledby="list-title">
+      <div class="list-heading">
+        <h1 id="list-title">シナリオ</h1>
+        <button type="button" class="primary" id="create-button">＋ 新規シナリオ</button>
+      </div>
+      <div id="session-list" class="session-list"></div>
+      <p id="list-status" role="status"></p>
+    </section>
+
+    <section id="novel-view" hidden aria-labelledby="novel-title">
+      <div class="novel-heading">
+        <button type="button" id="back" class="quiet">← シナリオ一覧</button>
+        <h1 id="novel-title"></h1>
+        <span id="save-state" class="saved" aria-live="polite">自動保存</span>
+      </div>
+      <div class="stage" id="stage">
+        <div class="scene-label">
+          <span class="scene-mark" aria-hidden="true">✧</span>
+          <div><strong id="place"></strong><span id="scene-meta"></span></div>
+        </div>
+        <div class="cast-row">
+          <span class="cast-name" id="protagonist"></span>
+          <span class="cast-name" id="speaker-slot" hidden></span>
+        </div>
+      </div>
+      <section class="reader" aria-label="現在の発言">
+        <div id="reading" aria-live="polite">
+          <span class="speaker" id="speaker" hidden></span>
+          <p id="line"></p>
+        </div>
+        <div class="page-controls">
+          <span id="page"></span>
+          <button type="button" id="next">次へ <span aria-hidden="true">›</span></button>
+        </div>
+      </section>
+      <form id="composer">
+        <label for="reply">主人公の入力</label>
+        <textarea id="reply" rows="2" maxlength="2000" placeholder="例　*窓へ歩く* いつ戻ったんだ？" aria-describedby="input-help"></textarea>
+        <div class="composer-footer">
+          <span class="hint" id="input-help"><code>*地の文*</code> と発言を組み合わせて入力できます</span>
+          <button type="button" id="regenerate">↻ 再生成</button>
+          <button type="submit" id="send" class="primary" disabled>送信 <span aria-hidden="true">↗</span></button>
+        </div>
+        <p id="notice" role="status"></p>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="history" class="drawer" aria-labelledby="history-title">
+    <div class="dialog-heading"><h2 id="history-title">会話履歴</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+    <div id="history-content"></div>
+  </dialog>
+
+  <dialog id="scene-dialog" aria-labelledby="scene-title">
+    <form id="scene-form">
+      <div class="dialog-heading"><h2 id="scene-title">場面設定</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <div class="fields">
+        <label>場所<input name="place" required maxlength="80"></label>
+        <label>時間帯<input name="time" required maxlength="80"></label>
+        <label>天候<input name="weather" required maxlength="80"></label>
+        <label>雰囲気<input name="mood" required maxlength="80"></label>
+      </div>
+      <p class="dialog-error" role="status"></p>
+      <button type="submit" class="primary">適用</button>
+    </form>
+  </dialog>
+
+  <dialog id="create-dialog" aria-labelledby="create-title">
+    <form id="create-form">
+      <div class="dialog-heading"><h2 id="create-title">新規シナリオ</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <div class="fields">
+        <label>タイトル<input name="title" required maxlength="80"></label>
+        <label>主人公<input name="protagonist" required maxlength="80"></label>
+        <label>場所<input name="place" value="古書庫" required maxlength="80"></label>
+        <label>時間帯<input name="time" value="夜明け" required maxlength="80"></label>
+        <label>天候<input name="weather" value="薄曇り" required maxlength="80"></label>
+        <label>雰囲気<input name="mood" value="静寂" required maxlength="80"></label>
+      </div>
+      <p class="dialog-error" role="status"></p>
+      <button type="submit" class="primary">はじめる</button>
+    </form>
+  </dialog>
+
+  <dialog id="candidate-dialog" aria-labelledby="candidate-title">
+    <div class="dialog-heading"><h2 id="candidate-title">再生成した返信</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+    <div id="candidate-content"></div>
+    <p class="dialog-error" role="status"></p>
+    <div class="dialog-actions">
+      <button type="button" data-close>キャンセル</button>
+      <button type="button" id="accept" class="primary">この返信を採用</button>
+    </div>
+  </dialog>
+</body>
+</html>
