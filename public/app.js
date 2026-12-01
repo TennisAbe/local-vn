@@ -1,25 +1,31 @@
 const select = id => document.getElementById(id);
 const reply = select('reply');
 const notice = select('notice');
-const sceneForm = select('scene-form');
 const createForm = select('create-form');
 const candidateDialog = select('candidate-dialog');
+const modelsForm = select('model-form');
+const charactersForm = select('characters-form');
+const characterPicker = select('character-picker');
 
 let session;
 let cast = {};
 let candidate;
 let busy = false;
-let sceneDraftSession;
 let listScroll = 0;
 let navigation = 0;
+let profileRequest = 0;
 
-async function api(path, payload) {
-  const response = await fetch('/api/sessions' + path, payload === undefined ? {} : {
+async function request(path, payload) {
+  const response = await fetch(path, payload === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error);
   return body;
+}
+
+function api(path, payload) {
+  return request('/api/sessions' + path, payload);
 }
 
 function element(tag, text, className) {
@@ -46,11 +52,18 @@ function speakerName(id) {
 
 function portrait(id, character) {
   const image = select(id);
+  image.alt = character?.name ?? '';
   const path = character?.portrait;
   if (image.getAttribute('src') === (path ?? null)) return;
   image.hidden = true;
   if (path) image.src = path;
   else image.removeAttribute('src');
+}
+
+function modelLabel(model, demo) {
+  select('model-label').textContent = model;
+  select('model-button').title = model;
+  select('model-button').dataset.mode = demo ? 'demo' : 'ollama';
 }
 
 function fillCompanions(form, active = 'shuka') {
@@ -78,7 +91,8 @@ function controls() {
   select('send').disabled = busy || !reply.value.trim();
   select('next').disabled = busy || !active || session.cursor >= blocks().length - 1;
   select('regenerate').disabled = busy || !active || !session.turns.length || !blocks().length;
-  select('scene-button').disabled = busy;
+  select('model-button').disabled = busy;
+  select('characters-button').disabled = busy || !Object.keys(cast).length;
   select('accept').disabled = busy;
 }
 
@@ -87,7 +101,6 @@ function render(changedLine = true) {
   select('novel-title').textContent = session.title;
   select('place').textContent = place;
   select('scene-meta').textContent = [time, weather, mood].join(' · ');
-  select('protagonist').textContent = session.protagonist;
   portrait('protagonist-portrait', Object.values(cast).find(character => character.name === session.protagonist));
   select('stage').classList.toggle('library', place === '古書庫');
 
@@ -99,8 +112,8 @@ function render(changedLine = true) {
   const supporting = items.slice(0, session.cursor + 1).findLast(item => item.kind === 'speech' && item.speaker !== 'protagonist');
   const visible = supporting?.speaker ?? companionId(session.scene);
   const companion = cast[visible];
-  select('speaker-slot').textContent = companion?.name ?? '会話相手';
   portrait('companion-portrait', companion);
+  select('stage').dataset.focus = block?.kind === 'speech' ? (block.speaker === 'protagonist' ? 'protagonist' : 'companion') : '';
   select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
   if (changedLine) select('reading').scrollTop = 0;
   select('page').textContent = items.length ? `${session.cursor + 1} / ${items.length}` : '';
@@ -116,12 +129,11 @@ async function showList(ticket) {
   select('novel-view').hidden = true;
   select('list-view').hidden = false;
   select('history-button').hidden = true;
-  select('scene-button').hidden = true;
   const { sessions, model, demo, cast: roster } = await api('');
   if (ticket !== navigation) return;
   cast = roster;
-  select('model-label').textContent = model;
-  select('model-label').parentElement.dataset.mode = demo ? 'demo' : 'ollama';
+  select('characters-button').disabled = busy;
+  modelLabel(model, demo);
   select('session-list').replaceChildren(...sessions.map(item => {
     const link = element('a', '', 'session-card');
     link.href = '#' + item.id;
@@ -160,7 +172,6 @@ async function route() {
     select('list-view').hidden = true;
     select('novel-view').hidden = false;
     select('history-button').hidden = false;
-    select('scene-button').hidden = false;
     render();
     scrollTo(0, 0);
   } catch (error) {
@@ -242,28 +253,6 @@ select('history-button').addEventListener('click', () => {
   select('history').showModal();
 });
 
-select('scene-button').addEventListener('click', () => {
-  if (sceneDraftSession !== session.id) {
-    for (const name of ['place', 'time', 'weather', 'mood']) sceneForm.elements.namedItem(name).value = session.scene[name];
-    fillCompanions(sceneForm, session.scene.companion);
-    sceneDraftSession = session.id;
-  }
-  sceneForm.querySelector('.dialog-error').textContent = '';
-  select('scene-dialog').showModal();
-});
-
-sceneForm.addEventListener('submit', event => {
-  event.preventDefault();
-  perform(async (active, post) => {
-    const saved = await post('scene', { scene: Object.fromEntries(new FormData(sceneForm)) });
-    if (session !== active) return;
-    session = saved;
-    sceneDraftSession = undefined;
-    select('scene-dialog').close();
-    render(false);
-  }, { status: sceneForm.querySelector('.dialog-error') });
-});
-
 select('create-button').addEventListener('click', () => {
   fillCompanions(createForm, createForm.elements.namedItem('companion').value || 'shuka');
   select('create-dialog').showModal();
@@ -300,10 +289,103 @@ select('accept').addEventListener('click', () => perform(async (active, post) =>
   const saved = await post('accept', { token: candidate.token });
   if (session !== active) return;
   session = saved;
-  sceneDraftSession = undefined;
   candidateDialog.close();
   render();
 }, { status: candidateDialog.querySelector('.dialog-error') }));
+
+async function loadModels() {
+  const picker = select('model-picker');
+  const refresh = select('model-refresh');
+  const submit = modelsForm.querySelector('[type="submit"]');
+  const status = select('model-status');
+  picker.disabled = refresh.disabled = submit.disabled = true;
+  status.textContent = 'Ollama のモデルを確認中…';
+  try {
+    const { active, installed, available, candidates } = await request('/api/settings/models');
+    const names = [...new Set([...(active ? [active] : []), ...installed])];
+    picker.replaceChildren(new Option('デモ応答', ''), ...names.map(name => new Option(name, name)));
+    picker.value = active ?? '';
+    modelLabel(active || 'デモ応答', !active);
+    select('model-candidates').replaceChildren(...candidates.map(({ name, note }) => {
+      const item = document.createElement('li');
+      item.append(element('strong', name), element('span', note));
+      if (!installed.includes(name)) item.append(element('code', 'ollama pull ' + name));
+      return item;
+    }));
+    status.textContent = available ? (installed.length ? '' : 'Ollama にモデルが登録されていません。') : 'Ollama に接続できません。起動してから一覧を更新してください。';
+    picker.disabled = submit.disabled = false;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    refresh.disabled = false;
+  }
+}
+
+select('model-button').addEventListener('click', () => {
+  select('model-dialog').showModal();
+  loadModels();
+});
+select('model-refresh').addEventListener('click', loadModels);
+modelsForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = modelsForm.querySelector('[type="submit"]');
+  const refresh = select('model-refresh');
+  const picker = select('model-picker');
+  submit.disabled = refresh.disabled = picker.disabled = true;
+  try {
+    const { active } = await request('/api/settings/models', { model: picker.value || null });
+    modelLabel(active || 'デモ応答', !active);
+    select('model-dialog').close();
+  } catch (error) {
+    select('model-status').textContent = error.message;
+  } finally {
+    submit.disabled = refresh.disabled = picker.disabled = false;
+  }
+});
+
+async function loadCharacter() {
+  const ticket = ++profileRequest;
+  const id = characterPicker.value;
+  const fields = select('profile-fields');
+  const submit = charactersForm.querySelector('[type="submit"]');
+  const status = select('character-status');
+  fields.disabled = submit.disabled = true;
+  portrait('profile-portrait', cast[id]);
+  status.textContent = '設定を読み込み中…';
+  try {
+    const { profile } = await request('/api/characters/' + encodeURIComponent(id));
+    if (ticket !== profileRequest) return;
+    for (const [key, value] of Object.entries(profile)) charactersForm.elements.namedItem(key).value = value;
+    status.textContent = '';
+    fields.disabled = submit.disabled = false;
+  } catch (error) {
+    if (ticket === profileRequest) status.textContent = error.message;
+  }
+}
+
+select('characters-button').addEventListener('click', () => {
+  characterPicker.replaceChildren(...Object.entries(cast).map(([id, { name }]) => new Option(name, id)));
+  characterPicker.value = session ? companionId(session.scene) : 'shuka';
+  select('characters-dialog').showModal();
+  loadCharacter();
+});
+characterPicker.addEventListener('change', loadCharacter);
+charactersForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = charactersForm.querySelector('[type="submit"]');
+  const status = select('character-status');
+  const fields = select('profile-fields');
+  const profile = Object.fromEntries(new FormData(charactersForm));
+  submit.disabled = fields.disabled = characterPicker.disabled = true;
+  try {
+    await request('/api/characters/' + encodeURIComponent(characterPicker.value), { profile });
+    status.textContent = 'キャラ設定を保存しました。次の返信から使います。';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    submit.disabled = fields.disabled = characterPicker.disabled = false;
+  }
+});
 
 document.querySelectorAll('[data-close]').forEach(button => {
   button.addEventListener('click', () => button.closest('dialog').close());

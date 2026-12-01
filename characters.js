@@ -4,11 +4,34 @@ import { join } from 'node:path';
 export const PROTAGONIST = 'protagonist';
 export const DEFAULT_COMPANION = 'shuka';
 
+export const profileFields = {
+  pronoun: { label: '一人称', max: 40, context: 40 },
+  address: { label: '主人公の呼び方', max: 60, context: 60 },
+  voice: { label: '口調・台詞例', max: 1200, context: 330 },
+  personality: { label: '性格', max: 1200, context: 230 },
+  background: { label: '基本設定', max: 1200, context: 260 },
+  relationship: { label: 'ミカドとの関係', max: 1200, context: 220 },
+};
+
+export function characterProfile(character) {
+  const defaults = typeof character.profile === 'object' && character.profile !== null ? character.profile : {};
+  return Object.fromEntries(Object.entries(profileFields).map(([field, { max }]) =>
+    [field, typeof defaults[field] === 'string' ? defaults[field].slice(0, max) : '']
+  ));
+}
+
+export function characterPrompt(character) {
+  return Object.entries(characterProfile(character)).flatMap(([field, value]) => {
+    const { label, context } = profileFields[field];
+    return value ? [`${label}：${value.slice(0, context)}`] : [];
+  }).join('\n');
+}
+
 export const cast = {
   [PROTAGONIST]: { name: 'ミカド' },
   [DEFAULT_COMPANION]: {
     name: 'シュカ',
-    profile: '一人称は「わらわ」。主人公のミカドを「若様」と呼ぶ。',
+    profile: { pronoun: 'わらわ', address: '若様', voice: '古風で落ち着いた口調。「来たか、若様。」' },
   },
 };
 
@@ -55,9 +78,14 @@ export async function loadCast(directory) {
       throw new Error('立ち絵の登録データを読み込めません。もう一度インポートしてください。');
     }
     const id = ref === 'C000161' ? PROTAGONIST : ref === 'C000145' ? DEFAULT_COMPANION : ref;
+    // Older imports stored the two voice fields together as text.
+    const importedProfile = typeof profile === 'string' ? {
+      voice: profile.match(/(?:^|\n)口調：([\s\S]*?)(?=\n一人称：|$)/)?.[1],
+      pronoun: profile.match(/(?:^|\n)一人称：([^\n]+)/)?.[1],
+    } : profile;
     roster[id] = {
       name, world, ref, portrait: `/portraits/${ref}.png`,
-      profile: [cast[id]?.profile, profile].filter(Boolean).join('\n'),
+      profile: { ...cast[id]?.profile, ...Object.fromEntries(Object.entries(importedProfile ?? {}).filter(([, value]) => value)) },
     };
   }
   return roster;

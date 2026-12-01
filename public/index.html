@@ -14,9 +14,9 @@
       <span class="brand-mark" aria-hidden="true">✧</span><span>NOCTALITH</span>
     </a>
     <div class="top-actions">
-      <span class="model"><span></span><span id="model-label">接続確認中</span></span>
+      <button type="button" id="model-button" class="model" aria-label="モデル選択"><span aria-hidden="true"></span><span id="model-label">モデル</span></button>
+      <button type="button" id="characters-button" disabled>キャラ設定</button>
       <button type="button" id="history-button" hidden>履歴</button>
-      <button type="button" id="scene-button" hidden>場面設定</button>
     </div>
   </header>
 
@@ -44,11 +44,9 @@
         <div class="cast-row">
           <div class="cast-slot">
             <img id="protagonist-portrait" class="cast-portrait" alt="" hidden>
-            <span class="cast-name" id="protagonist"></span>
           </div>
           <div class="cast-slot">
             <img id="companion-portrait" class="cast-portrait" alt="" hidden>
-            <span class="cast-name" id="speaker-slot"></span>
           </div>
         </div>
         <section class="reader" aria-label="現在の発言">
@@ -80,18 +78,40 @@
     <div id="history-content"></div>
   </dialog>
 
-  <dialog id="scene-dialog" aria-labelledby="scene-title">
-    <form id="scene-form">
-      <div class="dialog-heading"><h2 id="scene-title">場面設定</h2><button data-close type="button" aria-label="閉じる">×</button></div>
-      <div class="fields">
-        <label>場所<input name="place" required maxlength="80"></label>
-        <label>時間帯<input name="time" required maxlength="80"></label>
-        <label>天候<input name="weather" required maxlength="80"></label>
-        <label>雰囲気<input name="mood" required maxlength="80"></label>
-        <label class="companion-field">会話相手<select name="companion"></select></label>
+  <dialog id="model-dialog" aria-labelledby="model-title">
+    <form id="model-form">
+      <div class="dialog-heading"><h2 id="model-title">モデル選択</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <label class="settings-label">使用するモデル<select id="model-picker" name="model" disabled></select></label>
+      <p id="model-status" class="settings-status" role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" id="model-refresh">一覧を更新</button>
+        <button type="submit" class="primary" disabled>切り替える</button>
       </div>
-      <p class="dialog-error" role="status"></p>
-      <button type="submit" class="primary">適用</button>
+      <details id="model-suggestions">
+        <summary>ほかのモデル候補と取得コマンド</summary>
+        <p>PowerShell で取得コマンドを実行し、「一覧を更新」を押してください。</p>
+        <ul id="model-candidates"></ul>
+      </details>
+    </form>
+  </dialog>
+
+  <dialog id="characters-dialog" aria-labelledby="characters-title">
+    <form id="characters-form">
+      <div class="dialog-heading"><h2 id="characters-title">キャラ設定</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <div class="profile-heading">
+        <label class="settings-label">キャラクター<select id="character-picker"></select></label>
+        <img id="profile-portrait" class="cast-portrait" alt="" hidden>
+      </div>
+      <fieldset id="profile-fields" class="fields" disabled>
+        <label>一人称<input name="pronoun" maxlength="40"></label>
+        <label>主人公の呼び方<input name="address" maxlength="60"></label>
+        <label class="companion-field">口調・台詞例<textarea name="voice" rows="3" maxlength="1200"></textarea></label>
+        <label>性格<textarea name="personality" rows="3" maxlength="1200"></textarea></label>
+        <label>基本設定<textarea name="background" rows="3" maxlength="1200"></textarea></label>
+        <label class="companion-field">ミカドとの関係<textarea name="relationship" rows="3" maxlength="1200"></textarea></label>
+      </fieldset>
+      <p id="character-status" class="settings-status" role="status"></p>
+      <div class="dialog-actions"><button type="submit" class="primary" disabled>保存</button></div>
     </form>
   </dialog>
 

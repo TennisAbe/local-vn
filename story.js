@@ -1,4 +1,4 @@
-import { cast, companionFor, DEFAULT_COMPANION } from './characters.js';
+import { cast, characterPrompt, companionFor, DEFAULT_COMPANION } from './characters.js';
 
 export const opening = {
   place: '古書庫',
@@ -30,6 +30,15 @@ export const replyFormat = {
         },
       },
     },
+  },
+};
+
+const narratedReplyFormat = {
+  ...replyFormat,
+  required: ['event', 'blocks'],
+  properties: {
+    event: { type: 'string', minLength: 1, maxLength: 1200 },
+    blocks: { ...replyFormat.properties.blocks, maxItems: 7 },
   },
 };
 
@@ -66,7 +75,7 @@ export function validateBlocks(reply, speaker = DEFAULT_COMPANION, character = c
   });
 }
 
-async function requestBlocks(config, messages, signal) {
+async function requestBlocks(config, messages, format, signal) {
   let response;
   try {
     response = await fetch(new URL('/api/chat', config.ollamaUrl), {
@@ -74,8 +83,9 @@ async function requestBlocks(config, messages, signal) {
       headers: { 'Content-Type': 'application/json' },
       signal,
       body: JSON.stringify({
-        model: config.model, stream: false, think: false, format: replyFormat,
-        options: { num_ctx: 4096, num_predict: 450, temperature: 0.7 },
+        model: config.model, stream: false, format,
+        ...(/^qwen3(?=[:.-]|$)/i.test(config.model) ? { think: false } : {}),
+        options: { num_ctx: 4096, num_predict: 1150, temperature: 0.8 },
         messages,
       }),
     });
@@ -88,6 +98,7 @@ async function requestBlocks(config, messages, signal) {
     const data = await response.json();
     reply = JSON.parse(data.message.content);
   } catch {
+    if (signal.aborted) throw new Error('Ollama の返信がタイムアウトしました。軽いモデルを選ぶと改善することがあります。');
     throw new Error('Ollama の返信が JSON 形式ではありません。');
   }
   return reply;
@@ -138,28 +149,47 @@ export async function generateReply(session, turns, input, attempt, config) {
     ];
   });
   const protagonist = session.protagonist ?? cast.protagonist.name;
+  const protagonistCharacter = Object.values(roster).find(person => person.name === protagonist);
+  const protagonistContext = protagonistCharacter ? characterPrompt(protagonistCharacter).slice(0, 340) : '';
+  const hasNarration = input.some(part => part.kind === 'narration');
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene: session.scene }),
     'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
-    '会話相手は「' + character.name + '」です。' + (character.profile ?? ''),
+    '会話相手は「' + character.name + '」です。\n' + characterPrompt(character),
+    ...(protagonistContext ? ['主人公のプロフィール（背景の資料）:\n' + protagonistContext] : []),
     '台詞での誘いや提案には、会話相手自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
-    '地の文に完了した出来事が書かれていれば、過去の返答と違っていても、今回起きた事実として受け取ってください。出来事をもう一度演じたり、起きなかったことにしたりせず、その直後の反応から続けてください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
+    '地の文に完了した出来事が書かれていれば、過去の返答と違っていても、今回起きた事実として受け取ってください。今回の出来事の瞬間を省略せず、一度だけ新しい言葉で具体的に描写し、その直後の反応から続けてください。たとえば口づけなら、触れる瞬間の間合いや会話相手の息・表情の変化を描き、もう一度するように頼む場面へ戻さないでください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
     '過去の会話や最後の user の言葉を転載しないでください。主人公の発言・行動・内心を追加しないでください。',
-    '台詞は会話相手の口調に合わせて簡潔にし、明示されていない役目や義務を新しく作って返答の理由にしないでください。',
-    'JSON の blocks に会話相手だけの台詞（kind=speech）と、必要な場合だけ短い三人称の地の文（kind=narration）を入れてください。各ブロックには kind と text を入れます。',
+    '一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。会話相手の気持ちの揺れを、表情や声の調子、ためらいや間、視線や手の動き、場面に合う感覚描写で見せてください。台詞は設定された一人称・呼び方・語尾を守り、語彙や文のリズムに変化をつけ、同じ反応で引き延ばさないでください。',
+    '明示されていない役目や義務を新しく作って返答の理由にしないでください。JSON の blocks に会話相手だけの台詞（kind=speech）と三人称の地の文（kind=narration）を流れに沿って入れます。各ブロックには kind と text を入れます。',
+    ...(hasNarration ? ['JSON の event には、今回の地の文に書かれた出来事そのものを、会話相手の様子が分かる三人称で具体的に描写してください。blocks にはその続きだけを書き、そこで同じ瞬間を繰り返さないでください。'] : []),
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
-  const signal = AbortSignal.timeout(90000);
+  const signal = AbortSignal.timeout(180000);
+  const format = hasNarration ? narratedReplyFormat : replyFormat;
+  let failure;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const reply = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history, latest], signal);
+    const reply = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history.slice(-4), latest], format, signal);
     const requested = validateBlocks(reply, speaker, character);
-    const blocks = requested.filter(block => !seen.has(blockKey(block)) && !protagonistText.has(normalizeText(block.text)));
+    let event;
+    if (hasNarration) {
+      if (typeof reply.event !== 'string' || !reply.event.trim() || reply.event.length > 1200
+        || protagonistText.has(normalizeText(reply.event)) || seen.has(blockKey({ kind: 'narration', text: reply.event }))) {
+        failure = '入力の地の文に沿った出来事の描写を生成できなかったため、保存しませんでした。';
+        instructions.push('event は、今回の地の文の内容をそのまま写さず、何が起きたのかを具体的に描写してください。');
+        continue;
+      }
+      event = { kind: 'narration', text: reply.event.trim() };
+    }
+    const eventKey = event && blockKey(event);
+    const blocks = requested.filter(block => blockKey(block) !== eventKey && !seen.has(blockKey(block)) && !protagonistText.has(normalizeText(block.text)));
     const removedAllSpeech = requested.some(block => block.kind === 'speech') && !blocks.some(block => block.kind === 'speech');
-    if (blocks.length && !removedAllSpeech) return { model: config.model, blocks };
+    if (blocks.length && !removedAllSpeech) return { model: config.model, blocks: event ? [event, ...blocks] : blocks };
+    failure = '過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。';
     instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');
   }
-  throw new Error('過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。');
+  throw new Error(failure);
 }

@@ -35,6 +35,9 @@ test('Ollama が話者を省略してもシュカの台詞として受け取る'
     const payload = JSON.parse(options.body);
     assert.deepEqual(payload.format.properties.blocks.items.required, ['kind', 'text']);
     assert.equal(payload.format.properties.blocks.items.properties.speaker, undefined);
+    assert.equal(payload.think, false);
+    assert.ok(payload.options.num_predict >= 1000);
+    assert.match(payload.messages[0].content, /約250〜450字/);
     return Response.json({ message: { content: JSON.stringify({ blocks }) } });
   });
   const reply = await generateReply({ title: '夜明けの書庫', scene: opening }, [], parseInput('こんにちは'), 0,
@@ -107,7 +110,7 @@ test('過去の返答とミカドの入力を連結した返信から新しい�
     const { messages } = JSON.parse(options.body);
     assert.match(messages[0].content, /"protagonist":"ミカド"/);
     assert.match(messages[0].content, /会話相手は「シュカ」/);
-    assert.match(messages[0].content, /ミカドを「若様」と呼ぶ/);
+    assert.match(messages[0].content, /主人公の呼び方：若様/);
     assert.equal(messages.at(-1).role, 'user');
     assert.deepEqual(JSON.parse(messages.at(-1).content), latestInput);
     assert.deepEqual(JSON.parse(messages.find(message => message.role === 'assistant').content).blocks, [greeting, repeatedNarration]);
@@ -122,12 +125,12 @@ test('過去の返答とミカドの入力を連結した返信から新しい�
 });
 
 test('場面で選択したキャラの口調を指定し、そのキャラの台詞として保存する', async t => {
-  const character = { name: 'テスト話者', profile: '一人称は「ぼく」。' };
+  const character = { name: 'テスト話者', profile: { pronoun: 'ぼく' } };
   const session = { ...storySession, scene: { ...opening, companion: 'C900001' } };
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages } = JSON.parse(options.body);
     assert.match(messages[0].content, /会話相手は「テスト話者」/);
-    assert.match(messages[0].content, /「ぼく」/);
+    assert.match(messages[0].content, /一人称：ぼく/);
     assert.deepEqual(messages.map(message => message.role), ['system', 'user']);
     const blocks = [{ kind: 'speech', text: '待ってたぞ、ミカド。' }];
     return Response.json({ message: { content: JSON.stringify({ blocks }) } });
@@ -144,25 +147,32 @@ test('誘いは主人公の台詞、成立した出来事は地の文として�
   const invitation = parseInput('今夜俺の部屋に来ないか');
   const refusal = { kind: 'speech', speaker: 'shuka', text: '今夜は遠慮しておくよ、若様。' };
   const event = parseInput('*だがシュカはキスをした*');
+  const moment = 'シュカのまつげがふるえ、唇が短く触れた。';
   const reaction = { kind: 'narration', text: 'シュカは一歩下がり、目を伏せた。' };
+  let eventAttempts = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body);
+    const { messages, format, think } = JSON.parse(options.body);
+    assert.equal(think, undefined);
     const rules = messages[0].content;
     assert.match(rules, /誘いだけで出来事が起きたとは扱いません/);
     assert.match(rules, /過去の返答と違っていても、今回起きた事実として/);
     assert.match(rules, /その直後の反応から/);
     const current = JSON.parse(messages.at(-1).content);
-    if (current[0].kind === 'speech') assert.deepEqual(current, invitation);
-    else {
-      assert.deepEqual(current, [{ kind: 'narration', text: 'だがシュカはキスをした' }]);
-      assert.deepEqual(JSON.parse(messages[2].content).blocks, [{ kind: 'speech', text: refusal.text }]);
+    if (current[0].kind === 'speech') {
+      assert.deepEqual(current, invitation);
+      assert.deepEqual(format.required, ['blocks']);
+      return Response.json({ message: { content: JSON.stringify({ blocks: [refusal] }) } });
     }
-    const blocks = current[0].kind === 'speech' ? [refusal] : [reaction];
-    return Response.json({ message: { content: JSON.stringify({ blocks }) } });
+    assert.deepEqual(current, [{ kind: 'narration', text: 'だがシュカはキスをした' }]);
+    assert.deepEqual(JSON.parse(messages[2].content).blocks, [{ kind: 'speech', text: refusal.text }]);
+    assert.deepEqual(format.required, ['event', 'blocks']);
+    const response = ++eventAttempts === 1 ? { blocks: [reaction] } : { event: moment, blocks: [reaction] };
+    return Response.json({ message: { content: JSON.stringify(response) } });
   });
-  const invitationReply = await generateReply(storySession, [], invitation, 0, ollamaConfig);
+  const config = { ...ollamaConfig, model: 'gemma3:4b' };
+  const invitationReply = await generateReply(storySession, [], invitation, 0, config);
   assert.deepEqual(invitationReply.blocks, [refusal]);
-  const reactionReply = await generateReply(storySession, [{ input: invitation, blocks: [refusal] }], event, 0, ollamaConfig);
-  assert.deepEqual(reactionReply.blocks, [reaction]);
-  assert.equal(fetch.mock.callCount(), 2);
+  const reactionReply = await generateReply(storySession, [{ input: invitation, blocks: [refusal] }], event, 0, config);
+  assert.deepEqual(reactionReply.blocks, [{ kind: 'narration', text: moment }, reaction]);
+  assert.equal(fetch.mock.callCount(), 3);
 });

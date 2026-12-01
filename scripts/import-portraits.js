@@ -55,9 +55,10 @@ async function importPortraits(source, temp) {
     const imagePath = await realpath(join(root, path));
     if (!imagePath.startsWith(root + sep)) throw new Error('パック内の画像パスが無効です。');
     const detail = await readFile(join(root, 'characters', ref + '.md'), 'utf8');
-    const profile = [...detail.matchAll(/^### (口調|一人称)\s*\r?\n\s*\x60\x60\x60\r?\n([\s\S]*?)\r?\n\x60\x60\x60/gm)]
-      .map(([, label, value]) => value.trim() === '未設定' ? '' : label + '：' + value.trim())
-      .filter(Boolean).join('\n');
+    const fieldsByLabel = { 一人称: 'pronoun', 口調: 'voice', 性格: 'personality', 基本設定: 'background', ミカドへの思い: 'relationship' };
+    const profile = Object.fromEntries([...detail.matchAll(/^### (口調|一人称|性格|基本設定|ミカドへの思い)\s*\r?\n\s*\x60\x60\x60\r?\n([\s\S]*?)\r?\n\x60\x60\x60/gm)]
+      .filter(([, , value]) => value.trim() && value.trim() !== '未設定')
+      .map(([, label, value]) => [fieldsByLabel[label], value.trim()]));
     portraits.set(ref, { ref, name, world, profile, imagePath });
   }
   if (!portraits.size) throw new Error('代表画像が登録されていません。');

@@ -4,18 +4,16 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { companionAfterEntrance, companionFor, DEFAULT_COMPANION, loadCast, PROTAGONIST } from './characters.js';
+import { characterProfile, companionAfterEntrance, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
+import { installedModels, suggestedModels } from './models.js';
 import { generateReply, initialBlocks, opening, parseInput } from './story.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const portraits = resolve(root, 'data/portraits');
-const cast = await loadCast(portraits);
+const sourceCast = await loadCast(portraits);
 const dbPath = resolve(process.env.NOCTALITH_DB || resolve(root, 'data/noctalith.sqlite'));
-const config = {
-  cast,
-  model: process.env.OLLAMA_MODEL?.trim(),
-  ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
-};
+const initialModel = process.env.OLLAMA_MODEL?.trim() || null;
+const ollamaUrl = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 await mkdir(dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);
 db.exec(`
@@ -25,14 +23,33 @@ db.exec(`
     revision INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
 `);
 
 const get = db.prepare('SELECT * FROM sessions WHERE id = ?');
 const insert = db.prepare('INSERT OR IGNORE INTO sessions (id, state) VALUES (?, ?)');
 const update = db.prepare('UPDATE sessions SET state = ?, revision = revision + 1 WHERE id = ? AND revision = ?');
 const list = db.prepare('SELECT * FROM sessions');
+const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
+const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 const generating = new Set();
 const pending = new Map();
+
+function setting(key, fallback) {
+  const row = getSetting.get(key);
+  return row ? JSON.parse(row.value) : fallback;
+}
+
+function modelName() {
+  return setting('model', initialModel);
+}
+
+const cast = Object.fromEntries(Object.entries(sourceCast).map(([id, character]) => [id, {
+  ...character, profile: { ...characterProfile(character), ...setting('character:' + id, {}) },
+}]));
 
 function newSession(id, title, protagonist, scene, intro = []) {
   return { id, title, protagonist, scene, intro, turns: [], cursor: 0, updatedAt: new Date().toISOString() };
@@ -71,8 +88,8 @@ function field(value, name, max = 80) {
   return value.trim();
 }
 
-function sceneFrom(data, fallback = DEFAULT_COMPANION) {
-  const companion = data?.companion ?? fallback;
+function sceneFrom(data) {
+  const companion = data?.companion ?? DEFAULT_COMPANION;
   if (typeof companion !== 'string' || companion === PROTAGONIST || !Object.hasOwn(cast, companion)) {
     throw new RequestError(400, '登録済みの会話相手を選んでください。');
   }
@@ -116,11 +133,66 @@ async function makeTurn(session, history, raw, attempt, scene) {
   const nextScene = { ...scene, companion: companionAfterEntrance(scene, input, cast) };
   let reply;
   try {
-    reply = await generateReply({ ...session, scene: nextScene }, history, input, attempt, config);
+    reply = await generateReply({ ...session, scene: nextScene }, history, input, attempt, { cast, model: modelName(), ollamaUrl });
   } catch (error) {
     throw new RequestError(502, error.message);
   }
   return { raw, input, ...reply, attempt, scene: nextScene, createdAt: new Date().toISOString() };
+}
+
+async function modelsSettings(req, res) {
+  const active = modelName();
+  if (req.method === 'GET') {
+    let installed = [];
+    let available = true;
+    try {
+      installed = await installedModels(ollamaUrl);
+    } catch {
+      available = false;
+    }
+    return json(res, 200, { active, installed, available, candidates: suggestedModels });
+  }
+  if (req.method !== 'POST') throw new RequestError(405, 'この操作は利用できません。');
+  const { model } = await body(req);
+  if (model !== null && (typeof model !== 'string' || !model || model.length > 256)) {
+    throw new RequestError(400, 'モデルを一覧から選んでください。');
+  }
+  if (model !== null && model !== active) {
+    let installed;
+    try {
+      installed = await installedModels(ollamaUrl);
+    } catch {
+      throw new RequestError(503, 'Ollama のモデル一覧を取得できません。Ollama を起動してから試してください。');
+    }
+    if (!installed.includes(model)) throw new RequestError(400, '選んだモデルがまだ Ollama にありません。');
+  }
+  putSetting.run('model', JSON.stringify(model));
+  return json(res, 200, { active: model });
+}
+
+async function characterSettings(req, res, id) {
+  if (!Object.hasOwn(cast, id)) throw new RequestError(404, 'キャラクターが見つかりません。');
+  if (req.method === 'POST') {
+    const { profile } = await body(req);
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+      throw new RequestError(400, 'キャラ設定の形式が不正です。');
+    }
+    const character = cast[id];
+    const current = characterProfile(character);
+    const source = characterProfile(sourceCast[id]);
+    const next = Object.fromEntries(Object.entries(profileFields).map(([key, { label, max }]) => {
+      const value = Object.hasOwn(profile, key) ? profile[key] : current[key];
+      if (typeof value !== 'string' || value.length > max) throw new RequestError(400, `${label}は${max}文字以内で入力してください。`);
+      return [key, value.trim()];
+    }));
+    const overrides = Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== source[key]));
+    putSetting.run('character:' + id, JSON.stringify(overrides));
+    cast[id] = { ...character, profile: next };
+  } else if (req.method !== 'GET') {
+    throw new RequestError(405, 'この操作は利用できません。');
+  }
+  const character = cast[id];
+  return json(res, 200, { id, name: character.name, portrait: character.portrait, profile: characterProfile(character) });
 }
 
 const files = new Map([
@@ -139,6 +211,9 @@ const publicCast = Object.fromEntries(Object.entries(cast).map(([id, { name, por
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
+    if (path === '/api/settings/models') return await modelsSettings(req, res);
+    const characterPath = path.match(/^\/api\/characters\/([a-zA-Z0-9]+)$/);
+    if (characterPath) return await characterSettings(req, res, characterPath[1]);
     const file = files.get(path);
     if (req.method === 'GET' && file) {
       const data = await readFile(resolve(root, 'public', file[0]));
@@ -157,7 +232,8 @@ const server = createServer(async (req, res) => {
           const { id, title, protagonist, scene, updatedAt } = load(row);
           return { id, title, protagonist, scene, updatedAt };
         }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        return json(res, 200, { sessions, model: config.model || 'デモ応答', demo: !config.model, cast: publicCast });
+        const model = modelName();
+        return json(res, 200, { sessions, model: model || 'デモ応答', demo: !model, cast: publicCast });
       }
       if (req.method === 'POST') {
         const data = await body(req);
@@ -166,7 +242,7 @@ const server = createServer(async (req, res) => {
         return json(res, 201, { ...session, revision: 0 });
       }
     }
-    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|scene|cursor))?$/);
+    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|cursor))?$/);
     if (!match) throw new RequestError(404, '指定されたページが見つかりません。');
     const [, id, action] = match;
     const row = get.get(id);
@@ -181,10 +257,6 @@ const server = createServer(async (req, res) => {
     const { turns, intro } = session;
     const previous = turns.at(-1);
 
-    if (action === 'scene') {
-      const scene = sceneFrom(data.scene, companionFor(session.scene, cast));
-      return json(res, 200, store(session, { ...session, scene }));
-    }
     if (action === 'cursor') {
       const count = (previous?.blocks ?? intro).length;
       if (!Number.isInteger(data.cursor) || data.cursor < 0 || data.cursor >= count) {
