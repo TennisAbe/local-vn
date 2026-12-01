@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { cast, companionAfterEntrance } from '../characters.js';
 import { generateReply, opening, parseInput, validateBlocks } from '../story.js';
 
 test('自由入力を順番に分類し、閉じていない記号を保持する', () => {
@@ -52,6 +53,21 @@ const repeatedTurns = ['そんなことよりご飯食べよう', 'パスタに�
 const coffeeInput = parseInput('やっぱりコーヒーにしよう');
 const storySession = { title: '夜明けの書庫', scene: opening };
 const ollamaConfig = { model: 'qwen3:8b', ollamaUrl: 'http://127.0.0.1:11434' };
+
+test('地の文に登場した登録キャラを、その場面の会話相手にする', () => {
+  const roster = { ...cast, C900001: { name: 'アオ' }, C900002: { name: 'アキ' } };
+  const scene = { ...opening, place: '展望室' };
+  const after = raw => companionAfterEntrance(scene, parseInput(raw), roster);
+  assert.equal(after('*するとそこにアオが現れた*'), 'C900001');
+  assert.equal(after('*アオが展望室に入ってきた* おはよう'), 'C900001');
+  assert.equal(after('*アキが来た。アオは扉を開けて入ってくる。*'), 'C900001');
+  assert.equal(after('*アオが現れた* やあ *アキもやってきた*'), 'C900002');
+  assert.equal(after('*アオが現れなかった。*'), 'shuka');
+  assert.equal(after('*アオが来たら話を聞こう。*'), 'shuka');
+  assert.equal(after('*日記に「アオが来た」と書く。*'), 'shuka');
+  assert.equal(after('アオが来た？'), 'shuka');
+  assert.equal(after('アオはどうしている？'), 'shuka');
+});
 
 test('提案が変わったときは履歴の重複を減らし、同じ台詞なら作り直す', async t => {
   const newSpeech = { kind: 'speech', text: 'コーヒーか。若様、わらわが淹れよう。' };

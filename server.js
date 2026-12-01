@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { companionFor, DEFAULT_COMPANION, loadCast, PROTAGONIST } from './characters.js';
+import { companionAfterEntrance, companionFor, DEFAULT_COMPANION, loadCast, PROTAGONIST } from './characters.js';
 import { generateReply, initialBlocks, opening, parseInput } from './story.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -113,13 +113,14 @@ function json(res, status, data) {
 async function makeTurn(session, history, raw, attempt, scene) {
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
+  const nextScene = { ...scene, companion: companionAfterEntrance(scene, input, cast) };
   let reply;
   try {
-    reply = await generateReply({ ...session, scene }, history, input, attempt, config);
+    reply = await generateReply({ ...session, scene: nextScene }, history, input, attempt, config);
   } catch (error) {
     throw new RequestError(502, error.message);
   }
-  return { raw, input, ...reply, attempt, scene: { ...scene }, createdAt: new Date().toISOString() };
+  return { raw, input, ...reply, attempt, scene: nextScene, createdAt: new Date().toISOString() };
 }
 
 const files = new Map([
@@ -206,7 +207,7 @@ const server = createServer(async (req, res) => {
       if (action === 'turns') {
         field(data.raw, '入力', 2000);
         const turn = await makeTurn(session, turns, data.raw, 0, session.scene);
-        const saved = store(session, { ...session, turns: [...turns, turn], cursor: 0 });
+        const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0 });
         pending.delete(id);
         return json(res, 201, saved);
       }

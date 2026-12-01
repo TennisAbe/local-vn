@@ -102,6 +102,7 @@ function render(changedLine = true) {
   select('speaker-slot').textContent = companion?.name ?? '会話相手';
   portrait('companion-portrait', companion);
   select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
+  if (changedLine) select('reading').scrollTop = 0;
   select('page').textContent = items.length ? `${session.cursor + 1} / ${items.length}` : '';
   select('next').hidden = items.length < 2;
   if (changedLine && !matchMedia('(prefers-reduced-motion: reduce)').matches) {

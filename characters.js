@@ -17,6 +17,30 @@ export function companionFor(scene, roster = cast) {
   return id && id !== PROTAGONIST && Object.hasOwn(roster, id) ? id : DEFAULT_COMPANION;
 }
 
+export function companionAfterEntrance(scene, input, roster = cast) {
+  const location = scene?.place ? '|' + RegExp.escape(scene.place) : '';
+  const approach = `(?:(?:ここ|そこ|その場|部屋|室内|書庫|廊下|入口|戸口${location})(?:に|へ|から)|(?:扉|ドア)を開けて)*`;
+  const arrival = '(?:現れ(?:た|る)|姿を(?:現した|見せた|現す|見せる)|入って(?:きた|来た|くる|来る)|入室(?:した|する)|やって(?:きた|来た|くる|来る)|来(?:た|る)|登場(?:した|する))';
+  const end = '(?=$|[、。！!…\\s]|ので|から|けれど)';
+  const entrances = Object.entries(roster).filter(([id]) => id !== PROTAGONIST).map(([id, { name }]) =>
+    [id, new RegExp(RegExp.escape(name) + '(?:が|は|も)\\s*' + approach + arrival + end, 'g')]
+  );
+  let companion = companionFor(scene, roster);
+  for (const part of input) {
+    if (part.kind !== 'narration') continue;
+    const narration = part.text.replace(/「[^」]*」|『[^』]*』/g, '');
+    let last = -1;
+    for (const [id, pattern] of entrances) {
+      const match = [...narration.matchAll(pattern)].at(-1);
+      if (match && match.index >= last) {
+        last = match.index;
+        companion = id;
+      }
+    }
+  }
+  return companion;
+}
+
 export async function loadCast(directory) {
   let records;
   try {

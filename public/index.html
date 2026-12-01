@@ -51,17 +51,17 @@
             <span class="cast-name" id="speaker-slot"></span>
           </div>
         </div>
+        <section class="reader" aria-label="現在の発言">
+          <div id="reading" aria-live="polite" tabindex="0">
+            <span class="speaker" id="speaker" hidden></span>
+            <p id="line"></p>
+          </div>
+          <div class="page-controls">
+            <span id="page"></span>
+            <button type="button" id="next">次へ <span aria-hidden="true">›</span></button>
+          </div>
+        </section>
       </div>
-      <section class="reader" aria-label="現在の発言">
-        <div id="reading" aria-live="polite">
-          <span class="speaker" id="speaker" hidden></span>
-          <p id="line"></p>
-        </div>
-        <div class="page-controls">
-          <span id="page"></span>
-          <button type="button" id="next">次へ <span aria-hidden="true">›</span></button>
-        </div>
-      </section>
       <form id="composer">
         <label for="reply">主人公の入力</label>
         <textarea id="reply" rows="2" maxlength="2000" placeholder="例　*窓へ歩く* いつ戻ったんだ？" aria-describedby="input-help"></textarea>
