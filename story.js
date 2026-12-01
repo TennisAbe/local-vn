@@ -1,13 +1,11 @@
-export const cast = {
-  protagonist: { name: 'ミカド' },
-  shuka: { name: 'シュカ', profile: '一人称は「わらわ」。主人公を必ず「若様」と呼ぶ。' },
-};
+import { cast, companionFor, DEFAULT_COMPANION } from './characters.js';
 
 export const opening = {
   place: '古書庫',
   time: '夜明け',
   weather: '薄曇り',
   mood: '静寂',
+  companion: DEFAULT_COMPANION,
 };
 
 export const initialBlocks = [
@@ -52,7 +50,7 @@ export function parseInput(raw) {
   return segments;
 }
 
-export function validateBlocks(reply) {
+export function validateBlocks(reply, speaker = DEFAULT_COMPANION, character = cast[speaker]) {
   if (!Array.isArray(reply?.blocks) || reply.blocks.length < 1 || reply.blocks.length > 8) {
     throw new Error('返信に有効な発言ブロックがありません。');
   }
@@ -61,9 +59,8 @@ export function validateBlocks(reply) {
       throw new Error('返信の本文が不正です。');
     }
     if (block.kind === 'narration') return { kind: 'narration', text: block.text.trim() };
-    // Shuka is the sole speaker the model can write in this scenario.
-    if (block.kind === 'speech' && (block.speaker == null || ['shuka', cast.shuka.name].includes(block.speaker))) {
-      return { kind: 'speech', speaker: 'shuka', text: block.text.trim() };
+    if (block.kind === 'speech' && (block.speaker == null || [speaker, character?.name].includes(block.speaker))) {
+      return { kind: 'speech', speaker, text: block.text.trim() };
     }
     throw new Error('返信に未対応の話者または発言形式があります。');
   });
@@ -93,7 +90,7 @@ async function requestBlocks(config, messages, signal) {
   } catch {
     throw new Error('Ollama の返信が JSON 形式ではありません。');
   }
-  return validateBlocks(reply);
+  return reply;
 }
 
 function normalizeText(text) {
@@ -105,7 +102,14 @@ function blockKey({ kind, text }) {
 }
 
 export async function generateReply(session, turns, input, attempt, config) {
+  const roster = config.cast ?? cast;
+  const speaker = companionFor(session.scene, roster);
+  const character = roster[speaker];
   if (!config.model) {
+    if (speaker !== DEFAULT_COMPANION) return { model: 'デモ応答', blocks: [
+      { kind: 'narration', text: character.name + 'がこちらに目を向ける。' },
+      { kind: 'speech', speaker, text: '話を聞こう。何があった？' },
+    ] };
     const replies = [
       'わらわが戻ったのは夜明け前じゃ。若様、この書を見ていただけるか？',
       '若様、話はゆっくり聞こう。わらわが持ち帰った書にも、妙な書き込みがあってな。',
@@ -113,11 +117,11 @@ export async function generateReply(session, turns, input, attempt, config) {
     ];
     return { model: 'デモ応答', blocks: [
       { kind: 'narration', text: 'シュカは古びた本に栞を挟み、静かに閉じる。' },
-      { kind: 'speech', speaker: 'shuka', text: replies[(turns.length + attempt) % replies.length] },
+      { kind: 'speech', speaker, text: replies[(turns.length + attempt) % replies.length] },
     ] };
   }
 
-  const recent = turns.slice(-3);
+  const recent = turns.slice(-3).filter(turn => companionFor(turn.scene, roster) === speaker);
   const protagonistText = new Set([...recent.flatMap(turn => turn.input), ...input].map(block => normalizeText(block.text)));
   const seen = new Set((session.intro ?? []).map(blockKey));
   const history = recent.flatMap(turn => {
@@ -137,23 +141,25 @@ export async function generateReply(session, turns, input, attempt, config) {
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene: session.scene }),
-    'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。「若様」はシュカが主人公に使う呼び名です。' + cast.shuka.profile,
-    '台詞での誘いや提案には、シュカ自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
+    'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
+    '会話相手は「' + character.name + '」です。' + (character.profile ?? ''),
+    '台詞での誘いや提案には、会話相手自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
     '地の文に完了した出来事が書かれていれば、過去の返答と違っていても、今回起きた事実として受け取ってください。出来事をもう一度演じたり、起きなかったことにしたりせず、その直後の反応から続けてください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
     '過去の会話や最後の user の言葉を転載しないでください。主人公の発言・行動・内心を追加しないでください。',
-    'シュカの台詞は「来たか、若様。」のように簡潔な口調を基準にし、明示されていない役目や義務を新しく作って返答の理由にしないでください。',
-    'JSON の blocks に新しいシュカの台詞（kind=speech）と、必要な場合だけ短い三人称の地の文（kind=narration）を入れてください。各ブロックには kind と text を入れます。',
+    '台詞は会話相手の口調に合わせて簡潔にし、明示されていない役目や義務を新しく作って返答の理由にしないでください。',
+    'JSON の blocks に会話相手だけの台詞（kind=speech）と、必要な場合だけ短い三人称の地の文（kind=narration）を入れてください。各ブロックには kind と text を入れます。',
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
   const signal = AbortSignal.timeout(90000);
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const requested = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history, latest], signal);
+    const reply = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history, latest], signal);
+    const requested = validateBlocks(reply, speaker, character);
     const blocks = requested.filter(block => !seen.has(blockKey(block)) && !protagonistText.has(normalizeText(block.text)));
     const removedAllSpeech = requested.some(block => block.kind === 'speech') && !blocks.some(block => block.kind === 'speech');
     if (blocks.length && !removedAllSpeech) return { model: config.model, blocks };
-    instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しいシュカの台詞を返してください。');
+    instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');
   }
   throw new Error('過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。');
 }

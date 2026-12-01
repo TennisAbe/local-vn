@@ -4,11 +4,15 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { cast, generateReply, initialBlocks, opening, parseInput } from './story.js';
+import { companionFor, DEFAULT_COMPANION, loadCast, PROTAGONIST } from './characters.js';
+import { generateReply, initialBlocks, opening, parseInput } from './story.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+const portraits = resolve(root, 'data/portraits');
+const cast = await loadCast(portraits);
 const dbPath = resolve(process.env.NOCTALITH_DB || resolve(root, 'data/noctalith.sqlite'));
 const config = {
+  cast,
   model: process.env.OLLAMA_MODEL?.trim(),
   ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
 };
@@ -67,12 +71,17 @@ function field(value, name, max = 80) {
   return value.trim();
 }
 
-function sceneFrom(data) {
+function sceneFrom(data, fallback = DEFAULT_COMPANION) {
+  const companion = data?.companion ?? fallback;
+  if (typeof companion !== 'string' || companion === PROTAGONIST || !Object.hasOwn(cast, companion)) {
+    throw new RequestError(400, '登録済みの会話相手を選んでください。');
+  }
   return {
     place: field(data?.place, '場所'),
     time: field(data?.time, '時間帯'),
     weather: field(data?.weather, '天候'),
     mood: field(data?.mood, '雰囲気'),
+    companion,
   };
 }
 
@@ -119,6 +128,12 @@ const files = new Map([
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/library.webp', ['library.webp', 'image/webp']],
 ]);
+const portraitFiles = new Map(Object.values(cast).filter(character => character.portrait).map(character =>
+  [character.portrait, resolve(portraits, character.ref + '.png')]
+));
+const publicCast = Object.fromEntries(Object.entries(cast).map(([id, { name, portrait, world }]) =>
+  [id, { name, portrait, world }]
+));
 
 const server = createServer(async (req, res) => {
   try {
@@ -129,13 +144,19 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': file[1] });
       return res.end(data);
     }
+    const portraitFile = portraitFiles.get(path);
+    if (req.method === 'GET' && portraitFile) {
+      const data = await readFile(portraitFile);
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' });
+      return res.end(data);
+    }
     if (path === '/api/sessions') {
       if (req.method === 'GET') {
         const sessions = list.all().map(row => {
           const { id, title, protagonist, scene, updatedAt } = load(row);
           return { id, title, protagonist, scene, updatedAt };
         }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        return json(res, 200, { sessions, model: config.model || 'デモ応答', demo: !config.model, cast });
+        return json(res, 200, { sessions, model: config.model || 'デモ応答', demo: !config.model, cast: publicCast });
       }
       if (req.method === 'POST') {
         const data = await body(req);
@@ -159,7 +180,10 @@ const server = createServer(async (req, res) => {
     const { turns, intro } = session;
     const previous = turns.at(-1);
 
-    if (action === 'scene') return json(res, 200, store(session, { ...session, scene: sceneFrom(data.scene) }));
+    if (action === 'scene') {
+      const scene = sceneFrom(data.scene, companionFor(session.scene, cast));
+      return json(res, 200, store(session, { ...session, scene }));
+    }
     if (action === 'cursor') {
       const count = (previous?.blocks ?? intro).length;
       if (!Number.isInteger(data.cursor) || data.cursor < 0 || data.cursor >= count) {

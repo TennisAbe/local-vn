@@ -90,7 +90,8 @@ test('過去の返答とミカドの入力を連結した返信から新しい�
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages } = JSON.parse(options.body);
     assert.match(messages[0].content, /"protagonist":"ミカド"/);
-    assert.match(messages[0].content, /「若様」はシュカが主人公に使う呼び名/);
+    assert.match(messages[0].content, /会話相手は「シュカ」/);
+    assert.match(messages[0].content, /ミカドを「若様」と呼ぶ/);
     assert.equal(messages.at(-1).role, 'user');
     assert.deepEqual(JSON.parse(messages.at(-1).content), latestInput);
     assert.deepEqual(JSON.parse(messages.find(message => message.role === 'assistant').content).blocks, [greeting, repeatedNarration]);
@@ -102,6 +103,25 @@ test('過去の返答とミカドの入力を連結した返信から新しい�
   const reply = await generateReply(storySession, history, latestInput, 0, ollamaConfig);
   assert.equal(calls, 2);
   assert.deepEqual(reply.blocks, [{ ...newSpeech, speaker: 'shuka' }]);
+});
+
+test('場面で選択したキャラの口調を指定し、そのキャラの台詞として保存する', async t => {
+  const character = { name: 'テスト話者', profile: '一人称は「ぼく」。' };
+  const session = { ...storySession, scene: { ...opening, companion: 'C900001' } };
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /会話相手は「テスト話者」/);
+    assert.match(messages[0].content, /「ぼく」/);
+    assert.deepEqual(messages.map(message => message.role), ['system', 'user']);
+    const blocks = [{ kind: 'speech', text: '待ってたぞ、ミカド。' }];
+    return Response.json({ message: { content: JSON.stringify({ blocks }) } });
+  });
+  const reply = await generateReply(session, repeatedTurns, parseInput('おはよう'), 0, {
+    ...ollamaConfig, cast: { C900001: character },
+  });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(reply.blocks, [{ kind: 'speech', speaker: 'C900001', text: '待ってたぞ、ミカド。' }]);
+  assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: 'shuka', text: 'おはよう。' }] }, 'C900001', character));
 });
 
 test('誘いは主人公の台詞、成立した出来事は地の文として次の反応を求める', async t => {

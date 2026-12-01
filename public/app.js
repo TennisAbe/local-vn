@@ -30,11 +30,46 @@ function element(tag, text, className) {
 }
 
 function blocks() {
-  return session.turns.at(-1)?.blocks ?? session.intro;
+  const lastTurn = session.turns.at(-1);
+  if (companionId(lastTurn?.scene) !== companionId(session.scene)) return [];
+  return lastTurn?.blocks ?? session.intro;
+}
+
+function companionId(scene) {
+  const id = scene?.companion;
+  return id && Object.hasOwn(cast, id) ? id : 'shuka';
 }
 
 function speakerName(id) {
   return id === 'protagonist' ? session.protagonist : cast[id]?.name;
+}
+
+function portrait(id, character) {
+  const image = select(id);
+  const path = character?.portrait;
+  if (image.getAttribute('src') === (path ?? null)) return;
+  image.hidden = true;
+  if (path) image.src = path;
+  else image.removeAttribute('src');
+}
+
+function fillCompanions(form, active = 'shuka') {
+  const picker = form.elements.namedItem('companion');
+  const groups = new Map();
+  for (const [id, character] of Object.entries(cast)) {
+    if (id === 'protagonist') continue;
+    const label = character.world || '登場キャラ';
+    if (!groups.has(label)) {
+      const group = document.createElement('optgroup');
+      group.label = label;
+      groups.set(label, group);
+    }
+    const option = element('option', character.name);
+    option.value = id;
+    groups.get(label).append(option);
+  }
+  picker.replaceChildren(...groups.values());
+  picker.value = Object.hasOwn(cast, active) ? active : 'shuka';
 }
 
 function controls() {
@@ -42,7 +77,7 @@ function controls() {
   select('back').disabled = busy;
   select('send').disabled = busy || !reply.value.trim();
   select('next').disabled = busy || !active || session.cursor >= blocks().length - 1;
-  select('regenerate').disabled = busy || !active || !session.turns.length;
+  select('regenerate').disabled = busy || !active || !session.turns.length || !blocks().length;
   select('scene-button').disabled = busy;
   select('accept').disabled = busy;
 }
@@ -53,6 +88,7 @@ function render(changedLine = true) {
   select('place').textContent = place;
   select('scene-meta').textContent = [time, weather, mood].join(' · ');
   select('protagonist').textContent = session.protagonist;
+  portrait('protagonist-portrait', Object.values(cast).find(character => character.name === session.protagonist));
   select('stage').classList.toggle('library', place === '古書庫');
 
   const items = blocks();
@@ -61,11 +97,10 @@ function render(changedLine = true) {
   select('speaker').textContent = speaker || '';
   select('speaker').hidden = !speaker;
   const supporting = items.slice(0, session.cursor + 1).findLast(item => item.kind === 'speech' && item.speaker !== 'protagonist');
-  const priorBlocks = session.turns.length ? [...session.intro, ...session.turns.slice(0, -1).flatMap(turn => turn.blocks)] : [];
-  const priorSpeaker = priorBlocks.findLast(item => item.kind === 'speech');
-  const visible = supporting ?? priorSpeaker;
-  select('speaker-slot').textContent = visible ? speakerName(visible.speaker) : '';
-  select('speaker-slot').hidden = !visible;
+  const visible = supporting?.speaker ?? companionId(session.scene);
+  const companion = cast[visible];
+  select('speaker-slot').textContent = companion?.name ?? '会話相手';
+  portrait('companion-portrait', companion);
   select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
   select('page').textContent = items.length ? `${session.cursor + 1} / ${items.length}` : '';
   select('next').hidden = items.length < 2;
@@ -208,7 +243,8 @@ select('history-button').addEventListener('click', () => {
 
 select('scene-button').addEventListener('click', () => {
   if (sceneDraftSession !== session.id) {
-    for (const [name, value] of Object.entries(session.scene)) sceneForm.elements.namedItem(name).value = value;
+    for (const name of ['place', 'time', 'weather', 'mood']) sceneForm.elements.namedItem(name).value = session.scene[name];
+    fillCompanions(sceneForm, session.scene.companion);
     sceneDraftSession = session.id;
   }
   sceneForm.querySelector('.dialog-error').textContent = '';
@@ -227,7 +263,10 @@ sceneForm.addEventListener('submit', event => {
   }, { status: sceneForm.querySelector('.dialog-error') });
 });
 
-select('create-button').addEventListener('click', () => select('create-dialog').showModal());
+select('create-button').addEventListener('click', () => {
+  fillCompanions(createForm, createForm.elements.namedItem('companion').value || 'shuka');
+  select('create-dialog').showModal();
+});
 createForm.addEventListener('submit', async event => {
   event.preventDefault();
   const submit = createForm.querySelector('[type="submit"]');
@@ -267,6 +306,10 @@ select('accept').addEventListener('click', () => perform(async (active, post) =>
 
 document.querySelectorAll('[data-close]').forEach(button => {
   button.addEventListener('click', () => button.closest('dialog').close());
+});
+document.querySelectorAll('.cast-portrait').forEach(image => {
+  image.addEventListener('load', () => { image.hidden = false; });
+  image.addEventListener('error', () => { image.hidden = true; });
 });
 select('back').addEventListener('click', () => { location.hash = ''; });
 select('home').addEventListener('click', event => { if (busy) event.preventDefault(); });
