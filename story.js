@@ -17,16 +17,17 @@ export const initialBlocks = [
 
 export const replyFormat = {
   type: 'object',
+  additionalProperties: false,
   required: ['blocks'],
   properties: {
     blocks: {
       type: 'array', minItems: 1, maxItems: 8,
       items: {
         type: 'object',
+        additionalProperties: false,
         required: ['kind', 'text'],
         properties: {
-          kind: { enum: ['speech', 'narration'] },
-          speaker: { enum: ['shuka'] },
+          kind: { type: 'string', enum: ['speech', 'narration'] },
           text: { type: 'string', minLength: 1, maxLength: 1200 },
         },
       },
@@ -60,8 +61,9 @@ export function validateBlocks(reply) {
       throw new Error('返信の本文が不正です。');
     }
     if (block.kind === 'narration') return { kind: 'narration', text: block.text.trim() };
-    if (block.kind === 'speech' && block.speaker === 'shuka') {
-      return { kind: 'speech', speaker: block.speaker, text: block.text.trim() };
+    // Shuka is the sole speaker the model can write in this scenario.
+    if (block.kind === 'speech' && (block.speaker == null || ['shuka', cast.shuka.name].includes(block.speaker))) {
+      return { kind: 'speech', speaker: 'shuka', text: block.text.trim() };
     }
     throw new Error('返信に未対応の話者または発言形式があります。');
   });
@@ -95,11 +97,15 @@ export async function generateReply(session, turns, input, attempt, config) {
             'シュカの設定を優先します。' + cast.shuka.profile,
             '主人公の発言・行動・内心を新しく決めないでください。ユーザーの地の文は既に確定した描写です。',
             '短い台詞や地の文を、時系列に沿って JSON の blocks として返してください。',
-            '台詞は kind=speech, speaker=shuka、地の文は kind=narration としてください。',
+            '台詞はシュカのみで kind=speech、地の文は kind=narration です。各ブロックには kind と text を入れてください。',
+            '出力例: {"blocks":[{"kind":"speech","text":"おはよう、若様。"}]}',
           ].join('\n') },
           { role: 'user', content: JSON.stringify({
             title: session.title, protagonist: session.protagonist,
-            scene: session.scene, history: turns.slice(-4).map(({ input, blocks }) => ({ input, blocks })),
+            scene: session.scene,
+            history: turns.slice(-4).map(({ input, blocks }) => ({
+              input, blocks: blocks.map(({ kind, text }) => ({ kind, text })),
+            })),
             input,
           }) },
         ],
