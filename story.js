@@ -1,4 +1,4 @@
-import { cast, characterPrompt, companionFor, DEFAULT_COMPANION } from './characters.js';
+import { cast, characterPrompt, companionFor, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
 
 export const opening = {
   place: '古書庫',
@@ -132,13 +132,15 @@ export async function generateReply(session, turns, input, attempt, config) {
     ] };
   }
 
+  const protagonist = session.protagonist ?? cast.protagonist.name;
+  const checkDialogue = dialogueCheck(character, protagonist);
   const recent = turns.slice(-3).filter(turn => companionFor(turn.scene, roster) === speaker);
   const protagonistText = new Set([...recent.flatMap(turn => turn.input), ...input].map(block => normalizeText(block.text)));
   const seen = new Set((session.intro ?? []).map(blockKey));
   const history = recent.flatMap(turn => {
     const blocks = turn.blocks.filter(block => {
       const key = blockKey(block);
-      if (seen.has(key) || protagonistText.has(normalizeText(block.text))) return false;
+      if (seen.has(key) || protagonistText.has(normalizeText(block.text)) || (block.kind === 'speech' && checkDialogue(block.text))) return false;
       seen.add(key);
       return true;
     }).map(({ kind, text }) => ({ kind, text }));
@@ -148,7 +150,6 @@ export async function generateReply(session, turns, input, attempt, config) {
       { role: 'assistant', content: JSON.stringify({ blocks }) },
     ];
   });
-  const protagonist = session.protagonist ?? cast.protagonist.name;
   const protagonistCharacter = Object.values(roster).find(person => person.name === protagonist);
   const protagonistContext = protagonistCharacter ? characterPrompt(protagonistCharacter).slice(0, 340) : '';
   const hasNarration = input.some(part => part.kind === 'narration');
@@ -157,13 +158,14 @@ export async function generateReply(session, turns, input, attempt, config) {
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene: session.scene }),
     'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
     '会話相手は「' + character.name + '」です。\n' + characterPrompt(character),
+    'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
     ...(protagonistContext ? ['主人公のプロフィール（背景の資料）:\n' + protagonistContext] : []),
     '台詞での誘いや提案には、会話相手自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
     '地の文に完了した出来事が書かれていれば、過去の返答と違っていても、今回起きた事実として受け取ってください。今回の出来事の瞬間を省略せず、一度だけ新しい言葉で具体的に描写し、その直後の反応から続けてください。たとえば口づけなら、触れる瞬間の間合いや会話相手の息・表情の変化を描き、もう一度するように頼む場面へ戻さないでください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
-    '過去の会話や最後の user の言葉を転載しないでください。主人公の発言・行動・内心を追加しないでください。',
+    '過去の会話や最後の user の言葉を転載しないでください。新しく描ける動作・表情・内心は会話相手のものです。主人公が何を言い、どう動き、どう感じたかはユーザーの入力を越えて決めないでください。',
     '一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。会話相手の気持ちの揺れを、表情や声の調子、ためらいや間、視線や手の動き、場面に合う感覚描写で見せてください。台詞は設定された一人称・呼び方・語尾を守り、語彙や文のリズムに変化をつけ、同じ反応で引き延ばさないでください。',
-    '明示されていない役目や義務を新しく作って返答の理由にしないでください。JSON の blocks に会話相手だけの台詞（kind=speech）と三人称の地の文（kind=narration）を流れに沿って入れます。各ブロックには kind と text を入れます。',
+    '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。明示されていない義務を返答の理由として作らないでください。JSON の blocks に会話相手だけの台詞（kind=speech）と三人称の地の文（kind=narration）を流れに沿って入れます。各ブロックには kind と text を入れます。',
     ...(hasNarration ? ['JSON の event には、今回の地の文に書かれた出来事そのものを、会話相手の様子が分かる三人称で具体的に描写してください。blocks にはその続きだけを書き、そこで同じ瞬間を繰り返さないでください。'] : []),
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
@@ -186,6 +188,12 @@ export async function generateReply(session, turns, input, attempt, config) {
     }
     const eventKey = event && blockKey(event);
     const blocks = requested.filter(block => blockKey(block) !== eventKey && !seen.has(blockKey(block)) && !protagonistText.has(normalizeText(block.text)));
+    const conflict = blocks.filter(block => block.kind === 'speech').map(block => checkDialogue(block.text)).find(Boolean);
+    if (conflict) {
+      failure = `${character.name}の台詞がキャラ設定と一致しなかったため、保存しませんでした。${conflict}`;
+      instructions.push('前回の台詞を、今の話題に沿って書き直してください。' + conflict);
+      continue;
+    }
     const removedAllSpeech = requested.some(block => block.kind === 'speech') && !blocks.some(block => block.kind === 'speech');
     if (blocks.length && !removedAllSpeech) return { model: config.model, blocks: event ? [event, ...blocks] : blocks };
     failure = '過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。';

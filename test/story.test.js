@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cast, companionAfterEntrance } from '../characters.js';
+import { cast, companionAfterEntrance, dialogueCheck } from '../characters.js';
 import { generateReply, opening, parseInput, validateBlocks } from '../story.js';
 
 test('自由入力を順番に分類し、閉じていない記号を保持する', () => {
@@ -56,6 +56,38 @@ const repeatedTurns = ['そんなことよりご飯食べよう', 'パスタに�
 const coffeeInput = parseInput('やっぱりコーヒーにしよう');
 const storySession = { title: '夜明けの書庫', scene: opening };
 const ollamaConfig = { model: 'qwen3:8b', ollamaUrl: 'http://127.0.0.1:11434' };
+
+test('一人称と呼称の明らかな不一致を検出し、引用や設定どおりの自称は通す', () => {
+  const character = { name: 'アオ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
+  const check = dialogueCheck(character, 'ミカド');
+  assert.match(check('「このままじゃ、俺が負けるだろ？」'), /一人称「俺」/);
+  assert.match(check('二日酔いのアオって、なんだかなぁ。'), /第三者のように/);
+  assert.equal(check('ミカド、アタシはここにいる。'), '');
+  assert.equal(check('アキが「俺がやる」と言ってたよ。'), '');
+  assert.equal(check('アオって呼んでくれていい。'), '');
+  assert.equal(dialogueCheck({ name: 'アオ', profile: { pronoun: 'アオ' } }, 'ミカド')('アオは元気だよ。'), '');
+  assert.equal(dialogueCheck({ name: 'アオ', profile: { pronoun: '妾（わらわ）' } }, 'ミカド')('妾には、わらわの考えがある。'), '');
+  assert.match(dialogueCheck(cast.shuka, 'ミカド')('ミカド、少しよいか。'), /若様/);
+});
+
+test('設定に合わない過去台詞を例にせず、新しい台詞は作り直してから返す', async t => {
+  const id = 'C900001';
+  const config = { ...ollamaConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ', address: 'ミカド' } } } };
+  const scene = { ...opening, companion: id };
+  const past = [{ scene, input: parseInput('平気か？'), blocks: [{ kind: 'speech', speaker: id, text: '俺は平気だ。' }] }];
+  const corrected = { kind: 'speech', text: 'ミカド、アタシは水が欲しい。' };
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    const prompt = messages[0].content;
+    assert.match(prompt, /一人称：アタシ/);
+    assert.doesNotMatch(messages.map(message => message.content).join('\n'), /俺は平気だ/);
+    const blocks = prompt.includes('一人称「俺」を設定の「アタシ」') ? [corrected] : [{ kind: 'speech', text: '俺に水をくれ。' }];
+    return Response.json({ message: { content: JSON.stringify({ blocks }) } });
+  });
+  const result = await generateReply({ ...storySession, scene }, past, parseInput('水を飲むか？'), 0, config);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(result.blocks, [{ ...corrected, speaker: id }]);
+});
 
 test('地の文に登場した登録キャラを、その場面の会話相手にする', () => {
   const roster = { ...cast, C900001: { name: 'アオ' }, C900002: { name: 'アキ' } };

@@ -27,6 +27,38 @@ export function characterPrompt(character) {
   }).join('\n');
 }
 
+const firstPersonForms = 'わたくし/ワタクシ/わたし/ワタシ/あたし/アタシ/あーし/アーシ/ぼく/ボク/俺様/おれ/オレ/俺/僕/私/わらわ/妾/わっち/拙者/わし/儂/我輩/吾輩'.split('/');
+
+function configuredForms(value) {
+  return new Set(value.normalize('NFKC').split(/[\n,、/|()「」『』・]+/u).map(form => form.trim()).filter(Boolean));
+}
+
+export function dialogueCheck(character, protagonist) {
+  const profile = characterProfile(character);
+  const allowed = configuredForms(profile.pronoun);
+  const addresses = configuredForms(profile.address);
+  const name = RegExp.escape(character.name.normalize('NFKC'));
+  const otherForms = firstPersonForms.filter(word => !allowed.has(word));
+  const pronoun = allowed.size && otherForms.length && new RegExp(
+    '(?<![\\p{Script=Han}\\p{Script=Katakana}])(?:' + otherForms.join('|') + ')(?=$|[\\s\\p{P}]|たち|達|ら|は|が|の|を|に|も|と|へ|だ|で|じゃ|から|なら|だけ|さえ)', 'u'
+  );
+  const selfName = allowed.size && !allowed.has(character.name.normalize('NFKC'))
+    && new RegExp(name + '(?:って(?![呼よ])|は|が|の|を|も|なら)', 'u');
+  const otherAddress = addresses.size && !addresses.has(protagonist.normalize('NFKC'))
+    && new RegExp('(?:^|[。!?…])\\s*' + RegExp.escape(protagonist.normalize('NFKC')) + '(?=[、,!？?]|$)', 'u');
+
+  return text => {
+    const ownWords = text.normalize('NFKC').trim()
+      .replace(/^(?:「([^」]*)」|『([^』]*)』)$/u, (_, outer, inner) => outer ?? inner)
+      .replace(/「[^」]*」|『[^』]*』/gu, ' ');
+    const found = pronoun && ownWords.match(pronoun);
+    if (found) return `一人称「${found[0]}」を設定の「${profile.pronoun}」に合わせてください。`;
+    if (selfName && selfName.test(ownWords)) return `自分を「${character.name}」と第三者のように呼ばず、設定の一人称「${profile.pronoun}」で話してください。`;
+    if (otherAddress && otherAddress.test(ownWords)) return `主人公への呼びかけは設定の「${profile.address}」を使ってください。`;
+    return '';
+  };
+}
+
 export const cast = {
   [PROTAGONIST]: { name: 'ミカド' },
   [DEFAULT_COMPANION]: {
@@ -83,9 +115,15 @@ export async function loadCast(directory) {
       voice: profile.match(/(?:^|\n)口調：([\s\S]*?)(?=\n一人称：|$)/)?.[1],
       pronoun: profile.match(/(?:^|\n)一人称：([^\n]+)/)?.[1],
     } : profile;
+    const settings = { ...cast[id]?.profile, ...Object.fromEntries(Object.entries(importedProfile ?? {}).filter(([, value]) => value)) };
+    if (!settings.address) {
+      const address = [settings.voice, settings.relationship].join('\n')
+        .match(/ミカド(?:のこと)?(?:を|は)\s*(?:「([^」\n]{1,30})」|([^\s、。]{1,24}?))と呼(?:ぶ|び|ん)/u);
+      if (address) settings.address = address[1] ?? address[2];
+    }
     roster[id] = {
       name, world, ref, portrait: `/portraits/${ref}.png`,
-      profile: { ...cast[id]?.profile, ...Object.fromEntries(Object.entries(importedProfile ?? {}).filter(([, value]) => value)) },
+      profile: settings,
     };
   }
   return roster;
