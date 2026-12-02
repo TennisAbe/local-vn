@@ -1,4 +1,5 @@
 import { cast, characterProfile, characterPrompt, companionFor, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
+import { supportsThinking } from './models.js';
 
 export const opening = {
   place: '古書庫',
@@ -75,7 +76,7 @@ export function validateBlocks(reply, speaker = DEFAULT_COMPANION, character = c
   });
 }
 
-async function requestBlocks(config, messages, format, signal) {
+async function requestBlocks(config, messages, format, signal, thinking) {
   let response;
   try {
     response = await fetch(new URL('/api/chat', config.ollamaUrl), {
@@ -84,24 +85,30 @@ async function requestBlocks(config, messages, format, signal) {
       signal,
       body: JSON.stringify({
         model: config.model, stream: false, format,
-        ...(/^qwen3(?=[:.-]|$)/i.test(config.model) ? { think: false } : {}),
-        options: { num_ctx: 4096, num_predict: 1150, temperature: 0.8 },
+        ...(thinking !== undefined ? { think: thinking } : {}),
+        options: { num_ctx: 4096, num_predict: thinking ? 2048 : 1150, temperature: 0.8 },
         messages,
       }),
     });
   } catch {
     throw new Error('Ollama に接続できないか、応答がタイムアウトしました。');
   }
-  if (!response.ok) throw new Error('Ollama が応答を返せませんでした。接続とモデル名を確認してください。');
-  let reply;
+  if (!response.ok) {
+    const error = thinking && response.status === 400 ? await response.json().catch(() => null) : null;
+    if (/does not support thinking|thinking is not supported/i.test(error?.error ?? '')) {
+      throw new Error('この Ollama モデルでは思考モードが使えません。モデル選択でオフにしてください。');
+    }
+    throw new Error('Ollama が応答を返せませんでした。接続とモデル名を確認してください。');
+  }
+  let data;
   try {
-    const data = await response.json();
-    reply = JSON.parse(data.message.content);
+    data = await response.json();
+    return JSON.parse(data.message.content);
   } catch {
     if (signal.aborted) throw new Error('Ollama の返信がタイムアウトしました。軽いモデルを選ぶと改善することがあります。');
+    if (thinking && data?.done_reason === 'length') throw new Error('思考と返答が生成上限に達しました。思考モードをオフにするか、短い入力で試してください。');
     throw new Error('Ollama の返信が JSON 形式ではありません。');
   }
-  return reply;
 }
 
 function normalizeText(text) {
@@ -172,12 +179,13 @@ export async function generateReply(session, turns, input, attempt, config) {
     ...(hasNarration ? ['JSON の event には、今回の地の文に書かれた出来事そのものを、会話相手の様子が分かる三人称で具体的に描写してください。blocks にはその続きだけを書き、そこで同じ瞬間を繰り返さないでください。'] : []),
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
-  const signal = AbortSignal.timeout(180000);
+  const thinking = supportsThinking(config.model) ? config.thinking === true : undefined;
+  const signal = AbortSignal.timeout(thinking ? 300000 : 180000);
   const format = hasNarration ? narratedReplyFormat : replyFormat;
   let failure;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const reply = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history.slice(-4), latest], format, signal);
+    const reply = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history.slice(-4), latest], format, signal, thinking);
     const requested = validateBlocks(reply, speaker, character);
     let event;
     if (hasNarration) {
@@ -199,7 +207,7 @@ export async function generateReply(session, turns, input, attempt, config) {
     }
     const removedAllSpeech = requested.some(block => block.kind === 'speech') && !blocks.some(block => block.kind === 'speech');
     if (blocks.length && !removedAllSpeech) {
-      return { model: config.model, characterVoice, blocks: event ? [event, ...blocks] : blocks };
+      return { model: config.model, thinking, characterVoice, blocks: event ? [event, ...blocks] : blocks };
     }
     failure = '過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。';
     instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');

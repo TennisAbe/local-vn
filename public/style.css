@@ -156,6 +156,10 @@ dialog::backdrop { background: #080c10bb; }
 .settings-label, .settings-status { color: var(--muted); }
 .settings-status { font-size: 13px; margin: 8px 0 12px; }
 .settings-status:empty { display: none; }
+#thinking-option { margin-top: 14px; }
+.thinking-toggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
+.thinking-toggle input { width: auto; margin: 0; accent-color: var(--gold); }
+#thinking-help { color: var(--muted); font-size: 12px; margin: 5px 0 0 23px; }
 #model-suggestions { border-top: 1px solid var(--line); margin-top: 19px; padding-top: 13px; }
 #model-suggestions summary { color: var(--gold); cursor: pointer; }
 #model-suggestions p { color: var(--muted); font-size: 13px; margin: 10px 0; }

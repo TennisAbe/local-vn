@@ -43,7 +43,7 @@ test('Ollama が話者を省略してもシュカの台詞として受け取る'
   const reply = await generateReply({ title: '夜明けの書庫', scene: opening }, [], parseInput('こんにちは'), 0,
     { model: 'qwen3:8b', ollamaUrl: 'http://127.0.0.1:11434' });
   assert.equal(fetch.mock.callCount(), 1);
-  assert.deepEqual(reply, { model: 'qwen3:8b', characterVoice: { id: 'shuka', name: 'シュカ', pronoun: 'わらわ', address: '若様' }, blocks: [
+  assert.deepEqual(reply, { model: 'qwen3:8b', thinking: false, characterVoice: { id: 'shuka', name: 'シュカ', pronoun: 'わらわ', address: '若様' }, blocks: [
     { ...blocks[0], speaker: 'shuka' }, blocks[1], { ...blocks[2], speaker: 'shuka' },
   ] });
 });
@@ -56,6 +56,26 @@ const repeatedTurns = ['そんなことよりご飯食べよう', 'パスタに�
 const coffeeInput = parseInput('やっぱりコーヒーにしよう');
 const storySession = { title: '夜明けの書庫', scene: opening };
 const ollamaConfig = { model: 'qwen3:8b', ollamaUrl: 'http://127.0.0.1:11434' };
+
+test('Shisa の別名で思考モードを送信し、返答と設定を保存用に返す', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.model, 'qwen3-shisa-v2.1:8b');
+    assert.equal(payload.think, true);
+    assert.equal(payload.options.num_predict, 2048);
+    return Response.json({ message: {
+      thinking: '内部出力のダミー',
+      content: JSON.stringify({ blocks: [{ kind: 'speech', text: '窓の外を見ておったのじゃ、若様。' }] }),
+    } });
+  });
+  const reply = await generateReply(storySession, [], parseInput('どうした？'), 0, {
+    ...ollamaConfig, model: 'qwen3-shisa-v2.1:8b', thinking: true,
+  });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(reply.thinking, true);
+  assert.equal(reply.blocks[0].text, '窓の外を見ておったのじゃ、若様。');
+  assert.doesNotMatch(JSON.stringify(reply), /内部出力のダミー/);
+});
 
 test('一人称と呼称の明らかな不一致を検出し、引用や設定どおりの自称は通す', () => {
   const character = { name: 'アオ', profile: { pronoun: 'アタシ', address: 'ミカド' } };

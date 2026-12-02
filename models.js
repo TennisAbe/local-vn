@@ -12,6 +12,10 @@ export const suggestedModels = [
   { name: 'mistral-nemo:12b', note: '重め。地の文や語彙を比較' },
 ];
 
+export function supportsThinking(model) {
+  return typeof model === 'string' && /^qwen3(?=[:.-]|$)/i.test(model);
+}
+
 export async function installedModels(baseUrl) {
   const response = await fetch(new URL('/api/tags', baseUrl), { signal: AbortSignal.timeout(4000) });
   if (!response.ok) throw new Error('Ollama のモデル一覧を取得できませんでした。');

@@ -14,6 +14,7 @@ let busy = false;
 let listScroll = 0;
 let navigation = 0;
 let profileRequest = 0;
+let thinkingModes = {};
 
 async function request(path, payload) {
   const response = await fetch(path, payload === undefined ? {} : {
@@ -220,11 +221,13 @@ function turnVoice(turn) {
     return details;
   }
   const settings = document.createElement('dl');
-  for (const [label, value] of [
+  const rows = [
     ['話者', `${voice.name}（${voice.id}）`],
     ['一人称', voice.pronoun],
     ['主人公の呼び方', voice.address],
-  ]) {
+  ];
+  if (typeof turn.thinking === 'boolean') rows.push(['Thinking', turn.thinking ? 'ON' : 'OFF']);
+  for (const [label, value] of rows) {
     settings.append(element('dt', label), element('dd', value || '未設定'));
   }
   details.append(settings);
@@ -318,18 +321,27 @@ select('accept').addEventListener('click', () => perform(async (active, post) =>
   render();
 }, { status: candidateDialog.querySelector('.dialog-error') }));
 
+function updateThinkingOption() {
+  const name = select('model-picker').value;
+  select('thinking-option').hidden = !Object.hasOwn(thinkingModes, name);
+  select('model-thinking').checked = thinkingModes[name] === true;
+}
+
 async function loadModels() {
   const picker = select('model-picker');
   const refresh = select('model-refresh');
   const submit = modelsForm.querySelector('[type="submit"]');
   const status = select('model-status');
   picker.disabled = refresh.disabled = submit.disabled = true;
+  select('thinking-option').hidden = true;
   status.textContent = 'Ollama のモデルを確認中…';
   try {
-    const { active, installed, available, candidates } = await request('/api/settings/models');
+    const { active, installed, available, thinkingModes: modes, candidates } = await request('/api/settings/models');
     const names = [...new Set([...(active ? [active] : []), ...installed])];
     picker.replaceChildren(new Option('デモ応答', ''), ...names.map(name => new Option(name, name)));
     picker.value = active ?? '';
+    thinkingModes = modes;
+    updateThinkingOption();
     modelLabel(active || 'デモ応答', !active);
     select('model-candidates').replaceChildren(...candidates.map(({ name, note }) => {
       const item = document.createElement('li');
@@ -351,20 +363,22 @@ select('model-button').addEventListener('click', () => {
   loadModels();
 });
 select('model-refresh').addEventListener('click', loadModels);
+select('model-picker').addEventListener('change', updateThinkingOption);
 modelsForm.addEventListener('submit', async event => {
   event.preventDefault();
   const submit = modelsForm.querySelector('[type="submit"]');
   const refresh = select('model-refresh');
   const picker = select('model-picker');
-  submit.disabled = refresh.disabled = picker.disabled = true;
+  const thinking = select('model-thinking');
+  submit.disabled = refresh.disabled = picker.disabled = thinking.disabled = true;
   try {
-    const { active } = await request('/api/settings/models', { model: picker.value || null });
+    const { active } = await request('/api/settings/models', { model: picker.value || null, thinking: thinking.checked });
     modelLabel(active || 'デモ応答', !active);
     select('model-dialog').close();
   } catch (error) {
     select('model-status').textContent = error.message;
   } finally {
-    submit.disabled = refresh.disabled = picker.disabled = false;
+    submit.disabled = refresh.disabled = picker.disabled = thinking.disabled = false;
   }
 });
 

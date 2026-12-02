@@ -35,6 +35,8 @@ npm.cmd run import-portraits -- "$env:USERPROFILE\Downloads\noctalith-comic-refe
 
 Ollama を起動し、使用したいモデルを取得します。NOCTALITH 上部のモデル名を押すと、取得済みのモデルを選べます。候補と `ollama pull` コマンドは同じ画面にあります。選んだモデルは保存され、次の返信から使われます。初期値をコマンドで指定する場合は `OLLAMA_MODEL` を使えます。
 
+Qwen3 系（`qwen3:8b` や Shisa の別名 `qwen3-shisa-v2.1:8b`）では、モデル選択の「Thinking（思考モード）」をオンにできます。設定はモデル別に保存され、履歴の「生成時のキャラ設定」で確認できます。同じ入力で比べるには、設定を切り替えて最新ターンを再生成します。
+
 ```sh
 OLLAMA_MODEL='取得済みのモデル名' npm start
 ```

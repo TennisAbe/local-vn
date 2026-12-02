@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { characterProfile, companionAfterEntrance, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
-import { installedModels, suggestedModels } from './models.js';
+import { installedModels, suggestedModels, supportsThinking } from './models.js';
 import { generateReply, initialBlocks, opening, parseInput } from './story.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -35,6 +35,10 @@ const update = db.prepare('UPDATE sessions SET state = ?, revision = revision + 
 const list = db.prepare('SELECT * FROM sessions');
 const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+const putModelAndThinking = db.prepare(`
+  INSERT INTO settings (key, value) VALUES ('model', ?), (?, ?)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value
+`);
 const generating = new Set();
 const pending = new Map();
 
@@ -45,6 +49,10 @@ function setting(key, fallback) {
 
 function modelName() {
   return setting('model', initialModel);
+}
+
+function thinkingFor(model) {
+  return supportsThinking(model) && setting('thinking:' + model, false) === true;
 }
 
 const cast = Object.fromEntries(Object.entries(sourceCast).map(([id, character]) => [id, {
@@ -131,9 +139,12 @@ async function makeTurn(session, history, raw, attempt, scene) {
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
   const nextScene = { ...scene, companion: companionAfterEntrance(scene, input, cast) };
+  const model = modelName();
   let reply;
   try {
-    reply = await generateReply({ ...session, scene: nextScene }, history, input, attempt, { cast, model: modelName(), ollamaUrl });
+    reply = await generateReply({ ...session, scene: nextScene }, history, input, attempt, {
+      cast, model, thinking: thinkingFor(model), ollamaUrl,
+    });
   } catch (error) {
     throw new RequestError(502, error.message);
   }
@@ -150,12 +161,16 @@ async function modelsSettings(req, res) {
     } catch {
       available = false;
     }
-    return json(res, 200, { active, installed, available, candidates: suggestedModels });
+    const thinkingModes = Object.fromEntries([active, ...installed].filter(supportsThinking).map(model => [model, thinkingFor(model)]));
+    return json(res, 200, { active, installed, available, thinkingModes, candidates: suggestedModels });
   }
   if (req.method !== 'POST') throw new RequestError(405, 'この操作は利用できません。');
-  const { model } = await body(req);
+  const { model, thinking } = await body(req);
   if (model !== null && (typeof model !== 'string' || !model || model.length > 256)) {
     throw new RequestError(400, 'モデルを一覧から選んでください。');
+  }
+  if ((thinking !== undefined && typeof thinking !== 'boolean') || (thinking === true && !supportsThinking(model))) {
+    throw new RequestError(400, '思考モードに対応するモデルを選んでください。');
   }
   if (model !== null && model !== active) {
     let installed;
@@ -166,8 +181,12 @@ async function modelsSettings(req, res) {
     }
     if (!installed.includes(model)) throw new RequestError(400, '選んだモデルがまだ Ollama にありません。');
   }
-  putSetting.run('model', JSON.stringify(model));
-  return json(res, 200, { active: model });
+  if (supportsThinking(model) && thinking !== undefined) {
+    putModelAndThinking.run(JSON.stringify(model), 'thinking:' + model, JSON.stringify(thinking));
+  } else {
+    putSetting.run('model', JSON.stringify(model));
+  }
+  return json(res, 200, { active: model, thinking: thinkingFor(model) });
 }
 
 async function characterSettings(req, res, id) {
