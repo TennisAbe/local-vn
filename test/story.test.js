@@ -43,7 +43,7 @@ test('Ollama が話者を省略してもシュカの台詞として受け取る'
   const reply = await generateReply({ title: '夜明けの書庫', scene: opening }, [], parseInput('こんにちは'), 0,
     { model: 'qwen3:8b', ollamaUrl: 'http://127.0.0.1:11434' });
   assert.equal(fetch.mock.callCount(), 1);
-  assert.deepEqual(reply, { model: 'qwen3:8b', blocks: [
+  assert.deepEqual(reply, { model: 'qwen3:8b', characterVoice: { id: 'shuka', name: 'シュカ', pronoun: 'わらわ', address: '若様' }, blocks: [
     { ...blocks[0], speaker: 'shuka' }, blocks[1], { ...blocks[2], speaker: 'shuka' },
   ] });
 });
@@ -87,6 +87,20 @@ test('設定に合わない過去台詞を例にせず、新しい台詞は作�
   const result = await generateReply({ ...storySession, scene }, past, parseInput('水を飲むか？'), 0, config);
   assert.equal(fetch.mock.callCount(), 2);
   assert.deepEqual(result.blocks, [{ ...corrected, speaker: id }]);
+  assert.deepEqual(result.characterVoice, { id, name: 'アオ', pronoun: 'アタシ', address: 'ミカド' });
+});
+
+test('話者の指定を省略した返信も、設定に反する一人称なら受け付けない', async t => {
+  const id = 'C900001';
+  const config = { ...ollamaConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ' } } } };
+  const scene = { ...opening, companion: id };
+  const text = '俺が行く先で、俺の妻を待っててくれよ。';
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    message: { content: JSON.stringify({ blocks: [{ kind: 'speech', text }] }) },
+  }));
+  await assert.rejects(generateReply({ ...storySession, scene }, [], parseInput('これからどうする？'), 0, config), /一人称「俺」を設定の「アタシ」/);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: '他のキャラ', text }] }, id, config.cast[id]));
 });
 
 test('地の文に登場した登録キャラを、その場面の会話相手にする', () => {

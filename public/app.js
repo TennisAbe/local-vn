@@ -210,6 +210,27 @@ function historyBlock(block) {
   return line;
 }
 
+function turnVoice(turn) {
+  const details = document.createElement('details');
+  details.className = 'turn-voice';
+  details.append(element('summary', '生成時のキャラ設定'));
+  const voice = turn.characterVoice;
+  if (!voice) {
+    details.append(element('p', 'このターンの生成時設定は記録されていません。'));
+    return details;
+  }
+  const settings = document.createElement('dl');
+  for (const [label, value] of [
+    ['話者', `${voice.name}（${voice.id}）`],
+    ['一人称', voice.pronoun],
+    ['主人公の呼び方', voice.address],
+  ]) {
+    settings.append(element('dt', label), element('dd', value || '未設定'));
+  }
+  details.append(settings);
+  return details;
+}
+
 reply.addEventListener('input', controls);
 reply.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
@@ -241,7 +262,9 @@ select('next').addEventListener('click', () => perform(async (active, post) => {
 select('history-button').addEventListener('click', () => {
   const entries = session.turns.map((turn, index) => {
     const entry = element('section', '', 'history-entry');
-    entry.append(element('h3', `ターン ${index + 1} · ${turn.model}`), ...turn.input.map(historyBlock), ...turn.blocks.map(historyBlock));
+    entry.append(element('h3', `ターン ${index + 1} · ${turn.model}`));
+    if (turn.model !== 'デモ応答') entry.append(turnVoice(turn));
+    entry.append(...turn.input.map(historyBlock), ...turn.blocks.map(historyBlock));
     return entry;
   });
   if (session.intro.length) {
@@ -281,7 +304,9 @@ select('regenerate').addEventListener('click', () => perform(async (active, post
   if (session !== active) return;
   candidate = result;
   candidateDialog.querySelector('.dialog-error').textContent = '';
-  select('candidate-content').replaceChildren(...candidate.turn.blocks.map(historyBlock));
+  const content = select('candidate-content');
+  content.replaceChildren(...candidate.turn.blocks.map(historyBlock));
+  if (candidate.turn.characterVoice) content.prepend(turnVoice(candidate.turn));
   candidateDialog.showModal();
 }, { message: '返信を再生成中…' }));
 

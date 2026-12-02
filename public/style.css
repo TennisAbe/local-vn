@@ -172,6 +172,11 @@ dialog::backdrop { background: #080c10bb; }
 @keyframes open-drawer { from { transform: translateX(35px); opacity: .55; } }
 .history-entry { border-block-start: 1px solid var(--line); padding: 16px 0; }
 .history-entry h3 { font-size: 12px; color: var(--muted); margin-bottom: 12px; font-weight: 500; }
+.turn-voice { margin: 4px 0 12px; color: var(--muted); font-size: 12px; }
+.turn-voice summary { cursor: pointer; }
+.turn-voice p { margin-top: 6px; }
+.turn-voice dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.turn-voice dd { margin: 0; overflow-wrap: anywhere; }
 .history-line { line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; margin: 8px 0; }
 .history-line strong { color: var(--gold); font-size: 12px; display: block; }
 .narration { color: #bdc7c8; }

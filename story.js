@@ -1,4 +1,4 @@
-import { cast, characterPrompt, companionFor, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
+import { cast, characterProfile, characterPrompt, companionFor, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
 
 export const opening = {
   place: '古書庫',
@@ -133,6 +133,8 @@ export async function generateReply(session, turns, input, attempt, config) {
   }
 
   const protagonist = session.protagonist ?? cast.protagonist.name;
+  const { pronoun, address } = characterProfile(character);
+  const characterVoice = { id: speaker, name: character.name, pronoun, address };
   const checkDialogue = dialogueCheck(character, protagonist);
   const recent = turns.slice(-3).filter(turn => companionFor(turn.scene, roster) === speaker);
   const protagonistText = new Set([...recent.flatMap(turn => turn.input), ...input].map(block => normalizeText(block.text)));
@@ -164,7 +166,8 @@ export async function generateReply(session, turns, input, attempt, config) {
     '地の文に完了した出来事が書かれていれば、過去の返答と違っていても、今回起きた事実として受け取ってください。今回の出来事の瞬間を省略せず、一度だけ新しい言葉で具体的に描写し、その直後の反応から続けてください。たとえば口づけなら、触れる瞬間の間合いや会話相手の息・表情の変化を描き、もう一度するように頼む場面へ戻さないでください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
     '過去の会話や最後の user の言葉を転載しないでください。新しく描ける動作・表情・内心は会話相手のものです。主人公が何を言い、どう動き、どう感じたかはユーザーの入力を越えて決めないでください。',
-    '一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。会話相手の気持ちの揺れを、表情や声の調子、ためらいや間、視線や手の動き、場面に合う感覚描写で見せてください。台詞は設定された一人称・呼び方・語尾を守り、語彙や文のリズムに変化をつけ、同じ反応で引き延ばさないでください。',
+    '台詞は声に出して自然な日本語で書き、誰が誰に何を頼むのか、誰がどんな立場を望んでいるのかを明確にしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。',
+    '一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。自然なやり取りを文量より優先し、台詞は一つの話題につき一〜二文程度で話してください。会話相手の気持ちの揺れを、表情や声の調子、ためらいや間、視線や手の動き、場面に合う感覚描写で見せてください。台詞は設定された一人称・呼び方・語尾を守り、語彙や文のリズムに変化をつけてください。',
     '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。明示されていない義務を返答の理由として作らないでください。JSON の blocks に会話相手だけの台詞（kind=speech）と三人称の地の文（kind=narration）を流れに沿って入れます。各ブロックには kind と text を入れます。',
     ...(hasNarration ? ['JSON の event には、今回の地の文に書かれた出来事そのものを、会話相手の様子が分かる三人称で具体的に描写してください。blocks にはその続きだけを書き、そこで同じ瞬間を繰り返さないでください。'] : []),
   ];
@@ -195,7 +198,9 @@ export async function generateReply(session, turns, input, attempt, config) {
       continue;
     }
     const removedAllSpeech = requested.some(block => block.kind === 'speech') && !blocks.some(block => block.kind === 'speech');
-    if (blocks.length && !removedAllSpeech) return { model: config.model, blocks: event ? [event, ...blocks] : blocks };
+    if (blocks.length && !removedAllSpeech) {
+      return { model: config.model, characterVoice, blocks: event ? [event, ...blocks] : blocks };
+    }
     failure = '過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。';
     instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');
   }
