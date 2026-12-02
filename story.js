@@ -76,7 +76,34 @@ export function validateBlocks(reply, speaker = DEFAULT_COMPANION, character = c
   });
 }
 
-async function requestBlocks(config, messages, format, signal, thinking) {
+class OllamaAnswerError extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+function parseOllamaAnswer(data) {
+  const content = typeof data?.message?.content === 'string' ? data.message.content : '';
+  const finalAnswer = content.trim().replace(/^<think>[\s\S]*?<\/think>\s*/i, '').trim();
+  const fenced = finalAnswer.match(/^```(?:json)?[ \t]*\r?\n([\s\S]+?)\r?\n```$/i);
+  if (finalAnswer) {
+    try {
+      return JSON.parse(fenced?.[1] ?? finalAnswer);
+    } catch {
+      // Inspect the stop reason below to distinguish truncation from invalid JSON.
+    }
+  }
+  if (data?.done_reason === 'length') {
+    throw new OllamaAnswerError('length', '生成上限に達し、Ollama の最終回答が途中で止まりました。');
+  }
+  if (!finalAnswer) {
+    throw new OllamaAnswerError('empty', 'Ollama から最終回答が届きませんでした。');
+  }
+  throw new OllamaAnswerError('json', 'Ollama の最終回答を JSON として読み取れませんでした。');
+}
+
+async function requestBlocks(config, messages, { format, signal, thinking, moreRoom }) {
   let response;
   try {
     response = await fetch(new URL('/api/chat', config.ollamaUrl), {
@@ -86,7 +113,11 @@ async function requestBlocks(config, messages, format, signal, thinking) {
       body: JSON.stringify({
         model: config.model, stream: false, format,
         ...(thinking !== undefined ? { think: thinking } : {}),
-        options: { num_ctx: 4096, num_predict: thinking ? 2048 : 1150, temperature: 0.8 },
+        options: {
+          num_ctx: moreRoom ? 6144 : 4096,
+          num_predict: moreRoom ? 3072 : thinking ? 2048 : 1150,
+          temperature: 0.8,
+        },
         messages,
       }),
     });
@@ -103,12 +134,11 @@ async function requestBlocks(config, messages, format, signal, thinking) {
   let data;
   try {
     data = await response.json();
-    return JSON.parse(data.message.content);
   } catch {
     if (signal.aborted) throw new Error('Ollama の返信がタイムアウトしました。軽いモデルを選ぶと改善することがあります。');
-    if (thinking && data?.done_reason === 'length') throw new Error('思考と返答が生成上限に達しました。思考モードをオフにするか、短い入力で試してください。');
-    throw new Error('Ollama の返信が JSON 形式ではありません。');
+    throw new Error('Ollama の API 応答を読み取れませんでした。');
   }
+  return parseOllamaAnswer(data);
 }
 
 function normalizeText(text) {
@@ -181,11 +211,25 @@ export async function generateReply(session, turns, input, attempt, config) {
   const latest = { role: 'user', content: JSON.stringify(input) };
   const thinking = supportsThinking(config.model) ? config.thinking === true : undefined;
   const signal = AbortSignal.timeout(thinking ? 300000 : 180000);
-  const format = hasNarration ? narratedReplyFormat : replyFormat;
+  let format = hasNarration ? narratedReplyFormat : replyFormat;
+  let moreRoom = false;
   let failure;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const reply = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history.slice(-4), latest], format, signal, thinking);
+    let reply;
+    try {
+      reply = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history.slice(-4), latest], {
+        format, signal, thinking, moreRoom,
+      });
+    } catch (error) {
+      if (!thinking || !(error instanceof OllamaAnswerError) || attempt > 0) throw error;
+      // Keep thinking enabled and validate the reply locally on the second attempt.
+      format = undefined;
+      moreRoom = error.reason !== 'json';
+      const example = { ...(hasNarration ? { event: '出来事の描写' } : {}), blocks: [{ kind: 'speech', text: '台詞' }] };
+      instructions.push('最終回答は次の形式の JSON オブジェクト1個だけです。思考は本文に含めないでください。形式例：' + JSON.stringify(example));
+      continue;
+    }
     const requested = validateBlocks(reply, speaker, character);
     let event;
     if (hasNarration) {

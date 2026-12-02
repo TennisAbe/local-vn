@@ -77,6 +77,48 @@ test('Shisa の別名で思考モードを送信し、返答と設定を保存�
   assert.doesNotMatch(JSON.stringify(reply), /内部出力のダミー/);
 });
 
+test('最終回答の JSON コードブロックを読み、前置きされた思考を台詞にしない', async t => {
+  const blocks = [{ kind: 'speech', text: '窓の外を見ておったのじゃ、若様。' }];
+  const content = '<think>本文には含めない思考</think>\n```json\n' + JSON.stringify({ blocks }) + '\n```';
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ message: { content } }));
+  const reply = await generateReply(storySession, [], parseInput('どうした？'), 0, { ...ollamaConfig, thinking: true });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(reply.blocks, [{ ...blocks[0], speaker: 'shuka' }]);
+});
+
+test('思考で上限に達したら、思考をオンのまま再試行して最終回答を受け取る', async t => {
+  const input = parseInput('*窓の外で鐘が鳴った*');
+  const event = '窓の外から、低い鐘の音が書庫へ届いた。';
+  let calls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.think, true);
+    if (++calls === 1) {
+      assert.deepEqual(payload.format.required, ['event', 'blocks']);
+      return Response.json({ done_reason: 'length', message: { thinking: '途中までの思考', content: '' } });
+    }
+    assert.equal(payload.format, undefined);
+    assert.equal(payload.options.num_predict, 3072);
+    assert.equal(payload.options.num_ctx, 6144);
+    assert.match(payload.messages[0].content, /"event":"出来事の描写"/);
+    return Response.json({ message: { content: JSON.stringify({
+      event, blocks: [{ kind: 'speech', text: '朝の鐘じゃ、若様。' }],
+    }) } });
+  });
+  const reply = await generateReply(storySession, [], input, 0, { ...ollamaConfig, thinking: true });
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(reply.thinking, true);
+  assert.deepEqual(reply.blocks[0], { kind: 'narration', text: event });
+});
+
+test('思考だけで最終回答が届かない場合は、上限を増やした再試行後に具体的なエラーを返す', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    done_reason: 'stop', message: { thinking: '{"blocks":[{"kind":"speech","text":"処理対象外"}]}', content: '' },
+  }));
+  await assert.rejects(generateReply(storySession, [], parseInput('どうした？'), 0, { ...ollamaConfig, thinking: true }), /最終回答が届きませんでした/);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
 test('一人称と呼称の明らかな不一致を検出し、引用や設定どおりの自称は通す', () => {
   const character = { name: 'アオ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
   const check = dialogueCheck(character, 'ミカド');
