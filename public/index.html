@@ -80,7 +80,7 @@
 
   <dialog id="model-dialog" aria-labelledby="model-title">
     <form id="model-form">
-      <div class="dialog-heading"><h2 id="model-title">モデル選択</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <div class="dialog-heading"><h2 id="model-title">DeepSeek モデル選択</h2><button data-close type="button" aria-label="閉じる">×</button></div>
       <label class="settings-label">使用するモデル<select id="model-picker" name="model" disabled></select></label>
       <div id="thinking-option" hidden>
         <label class="thinking-toggle"><input id="model-thinking" type="checkbox" aria-describedby="thinking-help"> Thinking（思考モード）</label>
@@ -88,14 +88,8 @@
       </div>
       <p id="model-status" class="settings-status" role="status"></p>
       <div class="dialog-actions">
-        <button type="button" id="model-refresh">一覧を更新</button>
         <button type="submit" class="primary" disabled>切り替える</button>
       </div>
-      <details id="model-suggestions">
-        <summary>ほかのモデル候補と取得コマンド</summary>
-        <p>PowerShell で取得コマンドを実行し、「一覧を更新」を押してください。</p>
-        <ul id="model-candidates"></ul>
-      </details>
     </form>
   </dialog>
 

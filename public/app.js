@@ -61,10 +61,10 @@ function portrait(id, character) {
   else image.removeAttribute('src');
 }
 
-function modelLabel(model, demo) {
+function modelLabel(model, configured) {
   select('model-label').textContent = model;
-  select('model-button').title = model;
-  select('model-button').dataset.mode = demo ? 'demo' : 'ollama';
+  select('model-button').title = configured ? model : 'DeepSeek API キー未設定';
+  select('model-button').dataset.state = configured ? 'configured' : 'unconfigured';
 }
 
 function fillCompanions(form, active = 'shuka') {
@@ -130,11 +130,11 @@ async function showList(ticket) {
   select('novel-view').hidden = true;
   select('list-view').hidden = false;
   select('history-button').hidden = true;
-  const { sessions, model, demo, cast: roster } = await api('');
+  const { sessions, model, configured, cast: roster } = await api('');
   if (ticket !== navigation) return;
   cast = roster;
   select('characters-button').disabled = busy;
-  modelLabel(model, demo);
+  modelLabel(model, configured);
   select('session-list').replaceChildren(...sessions.map(item => {
     const link = element('a', '', 'session-card');
     link.href = '#' + item.id;
@@ -227,6 +227,10 @@ function turnVoice(turn) {
     ['主人公の呼び方', voice.address],
   ];
   if (typeof turn.thinking === 'boolean') rows.push(['Thinking', turn.thinking ? 'ON' : 'OFF']);
+  if (turn.usage) {
+    const { input, output, cached } = turn.usage;
+    rows.push(['使用トークン', `入力 ${input.toLocaleString('ja-JP')}（キャッシュ ${cached.toLocaleString('ja-JP')}） / 出力 ${output.toLocaleString('ja-JP')}`]);
+  }
   for (const [label, value] of rows) {
     settings.append(element('dt', label), element('dd', value || '未設定'));
   }
@@ -329,32 +333,22 @@ function updateThinkingOption() {
 
 async function loadModels() {
   const picker = select('model-picker');
-  const refresh = select('model-refresh');
   const submit = modelsForm.querySelector('[type="submit"]');
   const status = select('model-status');
-  picker.disabled = refresh.disabled = submit.disabled = true;
+  picker.disabled = submit.disabled = true;
   select('thinking-option').hidden = true;
-  status.textContent = 'Ollama のモデルを確認中…';
+  status.textContent = 'モデル設定を読み込み中…';
   try {
-    const { active, installed, available, thinkingModes: modes, candidates } = await request('/api/settings/models');
-    const names = [...new Set([...(active ? [active] : []), ...installed])];
-    picker.replaceChildren(new Option('デモ応答', ''), ...names.map(name => new Option(name, name)));
-    picker.value = active ?? '';
+    const { active, models, configured, thinkingModes: modes } = await request('/api/settings/models');
+    picker.replaceChildren(...models.map(({ id, name }) => new Option(name, id)));
+    picker.value = active;
     thinkingModes = modes;
     updateThinkingOption();
-    modelLabel(active || 'デモ応答', !active);
-    select('model-candidates').replaceChildren(...candidates.map(({ name, note }) => {
-      const item = document.createElement('li');
-      item.append(element('strong', name), element('span', note));
-      if (!installed.includes(name)) item.append(element('code', 'ollama pull ' + name));
-      return item;
-    }));
-    status.textContent = available ? (installed.length ? '' : 'Ollama にモデルが登録されていません。') : 'Ollama に接続できません。起動してから一覧を更新してください。';
+    modelLabel(active, configured);
+    status.textContent = configured ? '' : '.env.local に DEEPSEEK_API_KEY を設定し、NOCTALITH を再起動してください。';
     picker.disabled = submit.disabled = false;
   } catch (error) {
     status.textContent = error.message;
-  } finally {
-    refresh.disabled = false;
   }
 }
 
@@ -362,23 +356,21 @@ select('model-button').addEventListener('click', () => {
   select('model-dialog').showModal();
   loadModels();
 });
-select('model-refresh').addEventListener('click', loadModels);
 select('model-picker').addEventListener('change', updateThinkingOption);
 modelsForm.addEventListener('submit', async event => {
   event.preventDefault();
   const submit = modelsForm.querySelector('[type="submit"]');
-  const refresh = select('model-refresh');
   const picker = select('model-picker');
   const thinking = select('model-thinking');
-  submit.disabled = refresh.disabled = picker.disabled = thinking.disabled = true;
+  submit.disabled = picker.disabled = thinking.disabled = true;
   try {
-    const { active } = await request('/api/settings/models', { model: picker.value || null, thinking: thinking.checked });
-    modelLabel(active || 'デモ応答', !active);
+    const { active, configured } = await request('/api/settings/models', { model: picker.value, thinking: thinking.checked });
+    modelLabel(active, configured);
     select('model-dialog').close();
   } catch (error) {
     select('model-status').textContent = error.message;
   } finally {
-    submit.disabled = refresh.disabled = picker.disabled = thinking.disabled = false;
+    submit.disabled = picker.disabled = thinking.disabled = false;
   }
 });
 

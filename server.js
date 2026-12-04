@@ -5,15 +5,15 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { characterProfile, companionAfterEntrance, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
-import { installedModels, suggestedModels, supportsThinking } from './models.js';
+import { deepSeekModels } from './deepseek.js';
 import { generateReply, initialBlocks, opening, parseInput } from './story.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const portraits = resolve(root, 'data/portraits');
 const sourceCast = await loadCast(portraits);
 const dbPath = resolve(process.env.NOCTALITH_DB || resolve(root, 'data/noctalith.sqlite'));
-const initialModel = process.env.OLLAMA_MODEL?.trim() || null;
-const ollamaUrl = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
+const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+const configured = Boolean(apiKey);
 await mkdir(dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);
 db.exec(`
@@ -36,7 +36,7 @@ const list = db.prepare('SELECT * FROM sessions');
 const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 const putModelAndThinking = db.prepare(`
-  INSERT INTO settings (key, value) VALUES ('model', ?), (?, ?)
+  INSERT INTO settings (key, value) VALUES ('deepseek:model', ?), (?, ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `);
 const generating = new Set();
@@ -48,11 +48,11 @@ function setting(key, fallback) {
 }
 
 function modelName() {
-  return setting('model', initialModel);
+  return setting('deepseek:model', deepSeekModels[0].id);
 }
 
 function thinkingFor(model) {
-  return supportsThinking(model) && setting('thinking:' + model, false) === true;
+  return setting('deepseek:thinking:' + model, false) === true;
 }
 
 const cast = Object.fromEntries(Object.entries(sourceCast).map(([id, character]) => [id, {
@@ -135,58 +135,35 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-async function makeTurn(session, history, raw, attempt, scene) {
+async function makeTurn(session, history, raw, scene) {
+  if (!configured) throw new RequestError(503, '.env.local に DEEPSEEK_API_KEY を設定し、NOCTALITH を再起動してください。');
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
   const nextScene = { ...scene, companion: companionAfterEntrance(scene, input, cast) };
   const model = modelName();
   let reply;
   try {
-    reply = await generateReply({ ...session, scene: nextScene }, history, input, attempt, {
-      cast, model, thinking: thinkingFor(model), ollamaUrl,
+    reply = await generateReply({ ...session, scene: nextScene }, history, input, {
+      cast, model, thinking: thinkingFor(model), apiKey,
     });
   } catch (error) {
     throw new RequestError(502, error.message);
   }
-  return { raw, input, ...reply, attempt, scene: nextScene, createdAt: new Date().toISOString() };
+  return { raw, input, ...reply, scene: nextScene, createdAt: new Date().toISOString() };
 }
 
 async function modelsSettings(req, res) {
-  const active = modelName();
   if (req.method === 'GET') {
-    let installed = [];
-    let available = true;
-    try {
-      installed = await installedModels(ollamaUrl);
-    } catch {
-      available = false;
-    }
-    const thinkingModes = Object.fromEntries([active, ...installed].filter(supportsThinking).map(model => [model, thinkingFor(model)]));
-    return json(res, 200, { active, installed, available, thinkingModes, candidates: suggestedModels });
+    const thinkingModes = Object.fromEntries(deepSeekModels.map(({ id }) => [id, thinkingFor(id)]));
+    return json(res, 200, { active: modelName(), models: deepSeekModels, configured, thinkingModes });
   }
   if (req.method !== 'POST') throw new RequestError(405, 'この操作は利用できません。');
   const { model, thinking } = await body(req);
-  if (model !== null && (typeof model !== 'string' || !model || model.length > 256)) {
-    throw new RequestError(400, 'モデルを一覧から選んでください。');
-  }
-  if ((thinking !== undefined && typeof thinking !== 'boolean') || (thinking === true && !supportsThinking(model))) {
-    throw new RequestError(400, '思考モードに対応するモデルを選んでください。');
-  }
-  if (model !== null && model !== active) {
-    let installed;
-    try {
-      installed = await installedModels(ollamaUrl);
-    } catch {
-      throw new RequestError(503, 'Ollama のモデル一覧を取得できません。Ollama を起動してから試してください。');
-    }
-    if (!installed.includes(model)) throw new RequestError(400, '選んだモデルがまだ Ollama にありません。');
-  }
-  if (supportsThinking(model) && thinking !== undefined) {
-    putModelAndThinking.run(JSON.stringify(model), 'thinking:' + model, JSON.stringify(thinking));
-  } else {
-    putSetting.run('model', JSON.stringify(model));
-  }
-  return json(res, 200, { active: model, thinking: thinkingFor(model) });
+  if (!deepSeekModels.some(({ id }) => id === model)) throw new RequestError(400, 'DeepSeek モデルを一覧から選んでください。');
+  if (thinking !== undefined && typeof thinking !== 'boolean') throw new RequestError(400, '思考モードの設定が不正です。');
+  const mode = thinking ?? thinkingFor(model);
+  putModelAndThinking.run(JSON.stringify(model), 'deepseek:thinking:' + model, JSON.stringify(mode));
+  return json(res, 200, { active: model, thinking: mode, configured });
 }
 
 async function characterSettings(req, res, id) {
@@ -251,8 +228,7 @@ const server = createServer(async (req, res) => {
           const { id, title, protagonist, scene, updatedAt } = load(row);
           return { id, title, protagonist, scene, updatedAt };
         }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        const model = modelName();
-        return json(res, 200, { sessions, model: model || 'デモ応答', demo: !model, cast: publicCast });
+        return json(res, 200, { sessions, model: modelName(), configured, cast: publicCast });
       }
       if (req.method === 'POST') {
         const data = await body(req);
@@ -297,13 +273,13 @@ const server = createServer(async (req, res) => {
     try {
       if (action === 'turns') {
         field(data.raw, '入力', 2000);
-        const turn = await makeTurn(session, turns, data.raw, 0, session.scene);
+        const turn = await makeTurn(session, turns, data.raw, session.scene);
         const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0 });
         pending.delete(id);
         return json(res, 201, saved);
       }
       if (!previous) throw new RequestError(400, '再生成できる返信がありません。');
-      const turn = await makeTurn(session, turns.slice(0, -1), previous.raw, previous.attempt + 1, previous.scene);
+      const turn = await makeTurn(session, turns.slice(0, -1), previous.raw, previous.scene);
       const token = randomUUID();
       pending.set(id, { token, turn, revision: session.revision });
       return json(res, 200, { token, turn });

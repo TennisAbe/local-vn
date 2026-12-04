@@ -1,5 +1,5 @@
 import { cast, characterProfile, characterPrompt, companionFor, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
-import { supportsThinking } from './models.js';
+import { parseDeepSeekAnswer, readDeepSeekUsage, requestDeepSeek } from './deepseek.js';
 
 export const opening = {
   place: '古書庫',
@@ -13,35 +13,6 @@ export const initialBlocks = [
   { kind: 'narration', text: '書庫の窓に夜明けの光が差す。' },
   { kind: 'speech', speaker: 'shuka', text: '来たか、若様。' },
 ];
-
-export const replyFormat = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['blocks'],
-  properties: {
-    blocks: {
-      type: 'array', minItems: 1, maxItems: 8,
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['kind', 'text'],
-        properties: {
-          kind: { type: 'string', enum: ['speech', 'narration'] },
-          text: { type: 'string', minLength: 1, maxLength: 1200 },
-        },
-      },
-    },
-  },
-};
-
-const narratedReplyFormat = {
-  ...replyFormat,
-  required: ['event', 'blocks'],
-  properties: {
-    event: { type: 'string', minLength: 1, maxLength: 1200 },
-    blocks: { ...replyFormat.properties.blocks, maxItems: 7 },
-  },
-};
 
 export function parseInput(raw) {
   const segments = [];
@@ -60,8 +31,8 @@ export function parseInput(raw) {
   return segments;
 }
 
-export function validateBlocks(reply, speaker = DEFAULT_COMPANION, character = cast[speaker]) {
-  if (!Array.isArray(reply?.blocks) || reply.blocks.length < 1 || reply.blocks.length > 8) {
+export function validateBlocks(reply, speaker = DEFAULT_COMPANION, character = cast[speaker], maxBlocks = 8) {
+  if (!Array.isArray(reply?.blocks) || reply.blocks.length < 1 || reply.blocks.length > maxBlocks) {
     throw new Error('返信に有効な発言ブロックがありません。');
   }
   return reply.blocks.map(block => {
@@ -76,71 +47,6 @@ export function validateBlocks(reply, speaker = DEFAULT_COMPANION, character = c
   });
 }
 
-class OllamaAnswerError extends Error {
-  constructor(reason, message) {
-    super(message);
-    this.reason = reason;
-  }
-}
-
-function parseOllamaAnswer(data) {
-  const content = typeof data?.message?.content === 'string' ? data.message.content : '';
-  const finalAnswer = content.trim().replace(/^<think>[\s\S]*?<\/think>\s*/i, '').trim();
-  const fenced = finalAnswer.match(/^```(?:json)?[ \t]*\r?\n([\s\S]+?)\r?\n```$/i);
-  if (finalAnswer) {
-    try {
-      return JSON.parse(fenced?.[1] ?? finalAnswer);
-    } catch {
-      // Inspect the stop reason below to distinguish truncation from invalid JSON.
-    }
-  }
-  if (data?.done_reason === 'length') {
-    throw new OllamaAnswerError('length', '生成上限に達し、Ollama の最終回答が途中で止まりました。');
-  }
-  if (!finalAnswer) {
-    throw new OllamaAnswerError('empty', 'Ollama から最終回答が届きませんでした。');
-  }
-  throw new OllamaAnswerError('json', 'Ollama の最終回答を JSON として読み取れませんでした。');
-}
-
-async function requestBlocks(config, messages, { format, signal, thinking, moreRoom }) {
-  let response;
-  try {
-    response = await fetch(new URL('/api/chat', config.ollamaUrl), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({
-        model: config.model, stream: false, format,
-        ...(thinking !== undefined ? { think: thinking } : {}),
-        options: {
-          num_ctx: moreRoom ? 6144 : 4096,
-          num_predict: moreRoom ? 3072 : thinking ? 2048 : 1150,
-          temperature: 0.8,
-        },
-        messages,
-      }),
-    });
-  } catch {
-    throw new Error('Ollama に接続できないか、応答がタイムアウトしました。');
-  }
-  if (!response.ok) {
-    const error = thinking && response.status === 400 ? await response.json().catch(() => null) : null;
-    if (/does not support thinking|thinking is not supported/i.test(error?.error ?? '')) {
-      throw new Error('この Ollama モデルでは思考モードが使えません。モデル選択でオフにしてください。');
-    }
-    throw new Error('Ollama が応答を返せませんでした。接続とモデル名を確認してください。');
-  }
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    if (signal.aborted) throw new Error('Ollama の返信がタイムアウトしました。軽いモデルを選ぶと改善することがあります。');
-    throw new Error('Ollama の API 応答を読み取れませんでした。');
-  }
-  return parseOllamaAnswer(data);
-}
-
 function normalizeText(text) {
   return text.normalize('NFKC').replace(/[\s\p{P}]+/gu, '');
 }
@@ -149,26 +55,10 @@ function blockKey({ kind, text }) {
   return kind + ':' + normalizeText(text);
 }
 
-export async function generateReply(session, turns, input, attempt, config) {
+export async function generateReply(session, turns, input, config) {
   const roster = config.cast ?? cast;
   const speaker = companionFor(session.scene, roster);
   const character = roster[speaker];
-  if (!config.model) {
-    if (speaker !== DEFAULT_COMPANION) return { model: 'デモ応答', blocks: [
-      { kind: 'narration', text: character.name + 'がこちらに目を向ける。' },
-      { kind: 'speech', speaker, text: '話を聞こう。何があった？' },
-    ] };
-    const replies = [
-      'わらわが戻ったのは夜明け前じゃ。若様、この書を見ていただけるか？',
-      '若様、話はゆっくり聞こう。わらわが持ち帰った書にも、妙な書き込みがあってな。',
-      'わらわも気になっておった。若様、まずこの頁を開いてみよう。',
-    ];
-    return { model: 'デモ応答', blocks: [
-      { kind: 'narration', text: 'シュカは古びた本に栞を挟み、静かに閉じる。' },
-      { kind: 'speech', speaker, text: replies[(turns.length + attempt) % replies.length] },
-    ] };
-  }
-
   const protagonist = session.protagonist ?? cast.protagonist.name;
   const { pronoun, address } = characterProfile(character);
   const characterVoice = { id: speaker, name: character.name, pronoun, address };
@@ -192,6 +82,7 @@ export async function generateReply(session, turns, input, attempt, config) {
   const protagonistCharacter = Object.values(roster).find(person => person.name === protagonist);
   const protagonistContext = protagonistCharacter ? characterPrompt(protagonistCharacter).slice(0, 340) : '';
   const hasNarration = input.some(part => part.kind === 'narration');
+  const example = { ...(hasNarration ? { event: '出来事の描写' } : {}), blocks: [{ kind: 'speech', text: '台詞' }] };
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene: session.scene }),
@@ -207,30 +98,44 @@ export async function generateReply(session, turns, input, attempt, config) {
     '一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。自然なやり取りを文量より優先し、台詞は一つの話題につき一〜二文程度で話してください。会話相手の気持ちの揺れを、表情や声の調子、ためらいや間、視線や手の動き、場面に合う感覚描写で見せてください。台詞は設定された一人称・呼び方・語尾を守り、語彙や文のリズムに変化をつけてください。',
     '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。明示されていない義務を返答の理由として作らないでください。JSON の blocks に会話相手だけの台詞（kind=speech）と三人称の地の文（kind=narration）を流れに沿って入れます。各ブロックには kind と text を入れます。',
     ...(hasNarration ? ['JSON の event には、今回の地の文に書かれた出来事そのものを、会話相手の様子が分かる三人称で具体的に描写してください。blocks にはその続きだけを書き、そこで同じ瞬間を繰り返さないでください。'] : []),
+    '最終回答は JSON オブジェクト1個だけです。サンプルをそのまま書かず、今回の内容を記入してください。形式例：' + JSON.stringify(example),
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
-  const thinking = supportsThinking(config.model) ? config.thinking === true : undefined;
+  const thinking = config.thinking === true;
   const signal = AbortSignal.timeout(thinking ? 300000 : 180000);
-  let format = hasNarration ? narratedReplyFormat : replyFormat;
-  let moreRoom = false;
+  let maxTokens = thinking ? 3072 : 1150;
+  let usage;
   let failure;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    let reply;
+    const data = await requestDeepSeek({
+      apiKey: config.apiKey,
+      model: config.model,
+      thinking,
+      messages: [{ role: 'system', content: instructions.join('\n') }, ...history.slice(-4), latest],
+      maxTokens,
+      signal,
+    });
+    const attemptUsage = readDeepSeekUsage(data?.usage);
+    if (attemptUsage) {
+      usage = {
+        input: (usage?.input ?? 0) + attemptUsage.input,
+        output: (usage?.output ?? 0) + attemptUsage.output,
+        cached: (usage?.cached ?? 0) + attemptUsage.cached,
+      };
+    }
+    const choice = data?.choices?.[0];
+    if (choice?.finish_reason === 'content_filter') throw new Error('DeepSeek が生成内容を制限しました。');
+    let reply, requested;
     try {
-      reply = await requestBlocks(config, [{ role: 'system', content: instructions.join('\n') }, ...history.slice(-4), latest], {
-        format, signal, thinking, moreRoom,
-      });
+      reply = parseDeepSeekAnswer(choice);
+      requested = validateBlocks(reply, speaker, character, hasNarration ? 7 : 8);
     } catch (error) {
-      if (!thinking || !(error instanceof OllamaAnswerError) || attempt > 0) throw error;
-      // Keep thinking enabled and validate the reply locally on the second attempt.
-      format = undefined;
-      moreRoom = error.reason !== 'json';
-      const example = { ...(hasNarration ? { event: '出来事の描写' } : {}), blocks: [{ kind: 'speech', text: '台詞' }] };
-      instructions.push('最終回答は次の形式の JSON オブジェクト1個だけです。思考は本文に含めないでください。形式例：' + JSON.stringify(example));
+      failure = error.message;
+      if (choice?.finish_reason === 'length') maxTokens = thinking ? 4608 : 1800;
+      instructions.push('前回の最終回答を読み取れませんでした。前の文章を続けず、必要な項目を含んだ短めの完全な JSON を最初から書いてください。');
       continue;
     }
-    const requested = validateBlocks(reply, speaker, character);
     let event;
     if (hasNarration) {
       if (typeof reply.event !== 'string' || !reply.event.trim() || reply.event.length > 1200
@@ -251,7 +156,7 @@ export async function generateReply(session, turns, input, attempt, config) {
     }
     const removedAllSpeech = requested.some(block => block.kind === 'speech') && !blocks.some(block => block.kind === 'speech');
     if (blocks.length && !removedAllSpeech) {
-      return { model: config.model, thinking, characterVoice, blocks: event ? [event, ...blocks] : blocks };
+      return { model: config.model, thinking, characterVoice, ...(usage && { usage }), blocks: event ? [event, ...blocks] : blocks };
     }
     failure = '過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。';
     instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');
