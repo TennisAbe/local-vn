@@ -1,5 +1,6 @@
 import { cast, characterProfile, characterPrompt, companionFor, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
 import { parseDeepSeekAnswer, readDeepSeekUsage, requestDeepSeek } from './deepseek.js';
+import { selectDialogueExamples } from './dialogue-examples.js';
 
 export const opening = {
   place: '古書庫',
@@ -83,12 +84,18 @@ export async function generateReply(session, turns, input, config) {
   const protagonistContext = protagonistCharacter ? characterPrompt(protagonistCharacter).slice(0, 340) : '';
   const hasNarration = input.some(part => part.kind === 'narration');
   const example = { ...(hasNarration ? { event: '出来事の描写' } : {}), blocks: [{ kind: 'speech', text: '台詞' }] };
+  const dialogueExamples = selectDialogueExamples(speaker, character, config.sourceCast?.[speaker], protagonist, input);
+  const referenceLines = new Set(dialogueExamples.map(({ text }) => normalizeText(text)));
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene: session.scene }),
     'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
     '会話相手は「' + character.name + '」です。\n' + characterPrompt(character),
     'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
+    ...(dialogueExamples.length ? [
+      '次は会話相手の口調と反応の参考例です。現在のキャラ設定を優先し、例の台詞や出来事を流用せず、今回の相手の言葉や行動に即して新しい台詞を書いてください。',
+      JSON.stringify(dialogueExamples),
+    ] : []),
     ...(protagonistContext ? ['主人公のプロフィール（背景の資料）:\n' + protagonistContext] : []),
     '台詞での誘いや提案には、会話相手自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
     '地の文に完了した出来事が書かれていれば、過去の返答と違っていても、今回起きた事実として受け取ってください。今回の出来事の瞬間を省略せず、一度だけ新しい言葉で具体的に描写し、その直後の反応から続けてください。たとえば口づけなら、触れる瞬間の間合いや会話相手の息・表情の変化を描き、もう一度するように頼む場面へ戻さないでください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
@@ -147,7 +154,11 @@ export async function generateReply(session, turns, input, config) {
       event = { kind: 'narration', text: reply.event.trim() };
     }
     const eventKey = event && blockKey(event);
-    const blocks = requested.filter(block => blockKey(block) !== eventKey && !seen.has(blockKey(block)) && !protagonistText.has(normalizeText(block.text)));
+    const blocks = requested.filter(block => {
+      const text = normalizeText(block.text);
+      return blockKey(block) !== eventKey && !seen.has(blockKey(block)) && !protagonistText.has(text)
+        && (block.kind !== 'speech' || !referenceLines.has(text));
+    });
     const conflict = blocks.filter(block => block.kind === 'speech').map(block => checkDialogue(block.text)).find(Boolean);
     if (conflict) {
       failure = `${character.name}の台詞がキャラ設定と一致しなかったため、保存しませんでした。${conflict}`;
@@ -158,7 +169,7 @@ export async function generateReply(session, turns, input, config) {
     if (blocks.length && !removedAllSpeech) {
       return { model: config.model, thinking, characterVoice, ...(usage && { usage }), blocks: event ? [event, ...blocks] : blocks };
     }
-    failure = '過去の返信や主人公の言葉の繰り返しが続いたため、保存しませんでした。';
+    failure = '過去の返信、主人公の言葉、または台詞例の繰り返しが続いたため、保存しませんでした。';
     instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');
   }
   throw new Error(failure);

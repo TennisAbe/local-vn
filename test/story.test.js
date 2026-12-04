@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cast, companionAfterEntrance, dialogueCheck } from '../characters.js';
+import { dialogueExamplesFor, selectDialogueExamples } from '../dialogue-examples.js';
 import { generateReply, opening, parseInput, validateBlocks } from '../story.js';
 
 test('自由入力を順番に分類し、閉じていない記号を保持する', () => {
@@ -69,6 +70,38 @@ const repeatedTurns = ['そんなことよりご飯食べよう', 'パスタに�
 const coffeeInput = parseInput('やっぱりコーヒーにしよう');
 const storySession = { title: '夜明けの書庫', scene: opening };
 const deepSeekConfig = { model: 'deepseek-flash', apiKey: 'test-key' };
+
+test('現在の相手と話題の台詞例を選び、変更前の呼び方は候補から外す', () => {
+  const homura = { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
+  const examples = selectDialogueExamples('C000129', homura, homura, 'ミカド', parseInput('二日酔いか？'));
+  assert.deepEqual(examples.map(({ scene }) => scene), ['二日酔い']);
+  assert.match(examples[0].text, /水くれ/);
+  const renamed = { ...homura, profile: { ...homura.profile, address: '隊長' } };
+  const fallback = selectDialogueExamples('C000129', renamed, homura, 'ミカド', parseInput('二日酔いか？'));
+  assert.equal(fallback.length, 3);
+  assert.ok(fallback.every(({ text }) => !text.includes('ミカド')));
+  assert.deepEqual(dialogueExamplesFor('unknown'), []);
+});
+
+test('台詞集は選ばれた会話相手の例を送信し、そのままの出力は再試行する', async t => {
+  const homura = { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
+  const roster = { ...cast, C000129: homura };
+  const hangover = dialogueExamplesFor('C000129').find(([scene]) => scene === '二日酔い')[2];
+  const freshLine = '光、少し遮ってくれ。水飲んだらちゃんと話すから。';
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const prompt = JSON.parse(options.body).messages[0].content;
+    assert.match(prompt, /参考例/);
+    assert.ok(prompt.includes(hangover));
+    assert.doesNotMatch(prompt, /顔を上げる時間くらいは/);
+    assert.doesNotMatch(prompt, /廊下を一つ閉鎖しただけでその顔か/);
+    return completion({ blocks: [{ kind: 'speech', text: ++calls === 1 ? hangover : freshLine }] });
+  });
+  const reply = await generateReply({ ...storySession, scene: { ...opening, companion: 'C000129' } },
+    [], parseInput('二日酔いか？'), { ...deepSeekConfig, cast: roster });
+  assert.equal(calls, 2);
+  assert.deepEqual(reply.blocks, [{ kind: 'speech', speaker: 'C000129', text: freshLine }]);
+});
 
 test('Thinking を送信し、思考と最終回答を分けて処理する', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {

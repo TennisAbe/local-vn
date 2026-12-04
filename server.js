@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { characterProfile, companionAfterEntrance, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
 import { deepSeekModels } from './deepseek.js';
+import { dialogueExamplesFor } from './dialogue-examples.js';
 import { generateReply, initialBlocks, opening, parseInput } from './story.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -144,7 +145,7 @@ async function makeTurn(session, history, raw, scene) {
   let reply;
   try {
     reply = await generateReply({ ...session, scene: nextScene }, history, input, {
-      cast, model, thinking: thinkingFor(model), apiKey,
+      cast, sourceCast, model, thinking: thinkingFor(model), apiKey,
     });
   } catch (error) {
     throw new RequestError(502, error.message);
@@ -188,7 +189,10 @@ async function characterSettings(req, res, id) {
     throw new RequestError(405, 'この操作は利用できません。');
   }
   const character = cast[id];
-  return json(res, 200, { id, name: character.name, portrait: character.portrait, profile: characterProfile(character) });
+  return json(res, 200, {
+    id, name: character.name, portrait: character.portrait, profile: characterProfile(character),
+    dialogueExamples: dialogueExamplesFor(id).map(([scene, , text]) => ({ scene, text })),
+  });
 }
 
 const files = new Map([

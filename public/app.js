@@ -380,13 +380,20 @@ async function loadCharacter() {
   const fields = select('profile-fields');
   const submit = charactersForm.querySelector('[type="submit"]');
   const status = select('character-status');
+  const examples = select('dialogue-examples');
+  examples.hidden = true;
+  examples.open = false;
   fields.disabled = submit.disabled = true;
   portrait('profile-portrait', cast[id]);
   status.textContent = '設定を読み込み中…';
   try {
-    const { profile } = await request('/api/characters/' + encodeURIComponent(id));
+    const { profile, dialogueExamples } = await request('/api/characters/' + encodeURIComponent(id));
     if (ticket !== profileRequest) return;
     for (const [key, value] of Object.entries(profile)) charactersForm.elements.namedItem(key).value = value;
+    select('dialogue-examples-label').textContent = id === 'protagonist'
+      ? `入力の参考台詞（${dialogueExamples.length}件）` : `台詞集（${dialogueExamples.length}件）`;
+    select('dialogue-examples-list').replaceChildren(...dialogueExamples.flatMap(({ scene, text }) => [element('dt', scene), element('dd', text)]));
+    examples.hidden = !dialogueExamples.length;
     status.textContent = '';
     fields.disabled = submit.disabled = false;
   } catch (error) {
