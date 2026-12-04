@@ -75,7 +75,7 @@ test('現在の相手と話題の台詞例を選び、変更前の呼び方は�
   const homura = { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
   const examples = selectDialogueExamples('C000129', homura, homura, 'ミカド', parseInput('二日酔いか？'));
   assert.deepEqual(examples.map(({ scene }) => scene), ['二日酔い']);
-  assert.match(examples[0].text, /水くれ/);
+  assert.match(examples[0].text, /声でけえ！.*アタシ.*水くれ/);
   const renamed = { ...homura, profile: { ...homura.profile, address: '隊長' } };
   const fallback = selectDialogueExamples('C000129', renamed, homura, 'ミカド', parseInput('二日酔いか？'));
   assert.equal(fallback.length, 3);
@@ -87,14 +87,17 @@ test('台詞集は選ばれた会話相手の例を送信し、そのままの�
   const homura = { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
   const roster = { ...cast, C000129: homura };
   const hangover = dialogueExamplesFor('C000129').find(([scene]) => scene === '二日酔い')[2];
+  const yamiLine = dialogueExamplesFor('C000136')[0][2];
+  const mikadoLine = dialogueExamplesFor('protagonist')[0][2];
   const freshLine = '光、少し遮ってくれ。水飲んだらちゃんと話すから。';
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const prompt = JSON.parse(options.body).messages[0].content;
     assert.match(prompt, /参考例/);
+    assert.match(prompt, /ツッコミ.*言い直し/);
     assert.ok(prompt.includes(hangover));
-    assert.doesNotMatch(prompt, /顔を上げる時間くらいは/);
-    assert.doesNotMatch(prompt, /廊下を一つ閉鎖しただけでその顔か/);
+    assert.ok(!prompt.includes(yamiLine));
+    assert.ok(!prompt.includes(mikadoLine));
     return completion({ blocks: [{ kind: 'speech', text: ++calls === 1 ? hangover : freshLine }] });
   });
   const reply = await generateReply({ ...storySession, scene: { ...opening, companion: 'C000129' } },
