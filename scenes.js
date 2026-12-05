@@ -79,7 +79,7 @@ function movementIn(text, roster, protagonist) {
 
 export function prepareScene(scene, input, roster, protagonist) {
   const next = sceneWithParticipants(scene, roster);
-  let addressed;
+  const addressed = new Set();
   const departed = new Set();
   for (const part of input) {
     const completedAction = !/[、,。.!！？?\n]/u.test(part.text.trim().replace(/[。！!]+$/u, ''));
@@ -93,17 +93,17 @@ export function prepareScene(scene, input, roster, protagonist) {
       if (action === 'leave') {
         next.participants = next.participants.filter(person => person !== id);
         departed.add(id);
-        if (addressed === id) addressed = undefined;
+        addressed.delete(id);
         if (next.companion === id) next.companion = next.participants.at(-1) ?? null;
       } else {
         if (!next.participants.includes(id)) next.participants.push(id);
         next.companion = id;
         departed.delete(id);
-        if (action === 'address') addressed = id;
+        if (action === 'address' || action === 'speak') addressed.add(id);
       }
     }
   }
-  return { scene: next, addressed, departed };
+  return { scene: next, addressed: [...addressed], departed };
 }
 
 export function sceneVisitors(scene, turns, input, roster, departed) {

@@ -79,9 +79,12 @@ function renderPortraits(items, speaker) {
   const row = select('cast-row');
   const upcoming = new Set(items.slice(session.cursor + 1).map(block => block.arrival).filter(Boolean));
   const present = session.scene.participants.filter(id => Object.hasOwn(cast, id) && !upcoming.has(id));
-  const priority = [...new Set([speaker, session.scene.companion, ...present])].filter(id => present.includes(id)).slice(0, 3);
-  const visible = ['protagonist', ...present.filter(id => priority.includes(id))];
   const actor = Object.values(cast).find(character => character.name === session.protagonist);
+  const lineup = [...(actor ? ['protagonist'] : []), ...present];
+  const previousSpeakers = items.slice(0, session.cursor).reverse().filter(block => block.kind === 'speech').map(block => block.speaker);
+  const priority = [speaker, previousSpeakers[0], session.scene.companion, 'protagonist', ...present];
+  const selected = [...new Set(priority)].filter(id => lineup.includes(id)).slice(0, 2);
+  const visible = lineup.filter(id => selected.includes(id));
   const signature = JSON.stringify([session.protagonist, visible]);
   if (row.dataset.characters !== signature) {
     row.dataset.characters = signature;
@@ -124,7 +127,7 @@ function backgroundFor(place) {
 }
 
 function modelLabel(model, configured) {
-  select('model-label').textContent = model.split('/').at(-1);
+  select('model-label').textContent = model.split('/').at(-1).replace(/^DeepSeek-V\d+(?:\.\d+)?-/u, '');
   select('model-button').title = configured ? model : 'DeepInfra API キー未設定';
   select('model-button').dataset.state = configured ? 'configured' : 'unconfigured';
 }
@@ -152,6 +155,7 @@ function controls() {
   const active = Boolean(session);
   select('back').disabled = busy;
   select('send').disabled = busy || !reply.value.trim();
+  select('previous').disabled = busy || !active || session.cursor === 0;
   select('next').disabled = busy || !active || session.cursor >= blocks().length - 1;
   select('regenerate').disabled = busy || !active || !session.turns.length || !blocks().length;
   select('model-button').disabled = busy;
@@ -161,10 +165,9 @@ function controls() {
 }
 
 function render(changedLine = true) {
-  const { place, time, weather, mood } = session.scene;
+  const { place } = session.scene;
   select('novel-title').textContent = session.title;
   select('place').textContent = place;
-  select('scene-meta').textContent = [time, weather, mood].join(' · ');
   select('stage').style.setProperty('--place-image', backgroundFor(place));
 
   const items = blocks();
@@ -176,18 +179,24 @@ function render(changedLine = true) {
   select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
   if (changedLine) select('reading').scrollTop = 0;
   select('page').textContent = items.length ? `${session.cursor + 1} / ${items.length}` : '';
-  select('next').hidden = items.length < 2;
   if (changedLine && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     select('reading').animate([{ opacity: 0.4 }, { opacity: 1 }], 180);
   }
   controls();
 }
 
+function setPlaying(playing) {
+  document.body.classList.toggle('is-playing', playing);
+  select('home').hidden = playing;
+  select('novel-heading').hidden = !playing;
+  select('novel-view').hidden = !playing;
+  select('list-view').hidden = playing;
+  select('history-button').hidden = !playing;
+}
+
 async function showList(ticket) {
   session = undefined;
-  select('novel-view').hidden = true;
-  select('list-view').hidden = false;
-  select('history-button').hidden = true;
+  setPlaying(false);
   const { sessions, model, configured, cast: roster, locations: places } = await api('');
   if (ticket !== navigation) return;
   cast = roster;
@@ -201,7 +210,7 @@ async function showList(ticket) {
     link.href = '#' + item.id;
     const details = element('div', '', 'session-details');
     details.append(
-      element('span', item.scene.place + ' · ' + item.scene.time, 'session-location'),
+      element('span', item.scene.place, 'session-location'),
       element('h2', item.title),
       element('p', '主人公　' + item.protagonist),
     );
@@ -231,9 +240,7 @@ async function route() {
     session = next;
     reply.value = '';
     notice.textContent = '';
-    select('list-view').hidden = true;
-    select('novel-view').hidden = false;
-    select('history-button').hidden = false;
+    setPlaying(true);
     render();
     scrollTo(0, 0);
   } catch (error) {
@@ -316,16 +323,22 @@ select('composer').addEventListener('submit', event => {
     if (session !== active) return;
     session = saved;
     if (reply.value === raw) reply.value = '';
+    if (document.activeElement === reply && matchMedia('(pointer: coarse)').matches) reply.blur();
     render();
   }, { message: '返信を生成中…' });
 });
 
-select('next').addEventListener('click', () => perform(async (active, post) => {
-  const saved = await post('cursor', { cursor: active.cursor + 1 });
-  if (session !== active) return;
-  session = saved;
-  render();
-}));
+function stepLine(offset) {
+  return perform(async (active, post) => {
+    const saved = await post('cursor', { cursor: active.cursor + offset });
+    if (session !== active) return;
+    session = saved;
+    render();
+  });
+}
+
+select('previous').addEventListener('click', () => stepLine(-1));
+select('next').addEventListener('click', () => stepLine(1));
 
 select('location-button').addEventListener('click', () => {
   const picker = locationForm.elements.namedItem('place');

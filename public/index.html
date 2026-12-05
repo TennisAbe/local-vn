@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#101416">
   <title>NOCTALITH</title>
   <link rel="stylesheet" href="/style.css">
@@ -13,6 +13,10 @@
     <a href="#" id="home" class="brand" aria-label="NOCTALITH シナリオ一覧">
       <span class="brand-mark" aria-hidden="true">✧</span><span>NOCTALITH</span>
     </a>
+    <div id="novel-heading" class="novel-heading" hidden>
+      <button type="button" id="back" class="back-button" aria-label="シナリオ一覧へ戻る">‹</button>
+      <h1 id="novel-title"></h1>
+    </div>
     <div class="top-actions">
       <button type="button" id="model-button" class="model" aria-label="モデル選択"><span aria-hidden="true"></span><span id="model-label">モデル</span></button>
       <button type="button" id="characters-button" disabled>キャラ設定</button>
@@ -35,39 +39,40 @@
     </section>
 
     <section id="novel-view" hidden aria-labelledby="novel-title">
-      <div class="novel-heading">
-        <button type="button" id="back" class="quiet">← シナリオ一覧</button>
-        <h1 id="novel-title"></h1>
-        <span id="save-state" class="saved" aria-live="polite">自動保存</span>
-      </div>
       <div class="stage" id="stage">
-        <button type="button" class="scene-label" id="location-button" aria-label="場所を変更">
+        <button type="button" class="scene-label" id="location-button" aria-label="場所を変更" aria-describedby="place">
           <span class="scene-mark" aria-hidden="true">✧</span>
-          <span><strong id="place"></strong><span id="scene-meta"></span></span>
+          <strong id="place"></strong>
           <span aria-hidden="true">›</span>
         </button>
         <div class="cast-row" id="cast-row"></div>
+      </div>
+      <div class="story-dock">
         <section class="reader" aria-label="現在の発言">
           <div id="reading" aria-live="polite" tabindex="0">
             <span class="speaker" id="speaker" hidden></span>
             <p id="line"></p>
           </div>
           <div class="page-controls">
-            <span id="page"></span>
+            <button type="button" id="previous" aria-label="前の台詞">‹</button>
+            <div class="page-status">
+              <span id="page"></span>
+              <span id="save-state" class="saved" aria-live="polite">自動保存</span>
+            </div>
+            <button type="button" id="regenerate" aria-label="再生成">↻</button>
             <button type="button" id="next">次へ <span aria-hidden="true">›</span></button>
           </div>
         </section>
+        <form id="composer">
+          <label class="visually-hidden" for="reply">主人公の入力</label>
+          <div class="composer-input">
+            <textarea id="reply" rows="1" maxlength="2000" placeholder="台詞を入力、行動は * で囲む" aria-describedby="input-help"></textarea>
+            <button type="submit" id="send" class="primary" disabled>送信 <span aria-hidden="true">↗</span></button>
+          </div>
+          <span id="input-help" class="visually-hidden">ホムラ、おはよう で呼びかけ。星印で囲んだ行動は地の文になります。</span>
+          <p id="notice" role="status"></p>
+        </form>
       </div>
-      <form id="composer">
-        <label for="reply">主人公の入力</label>
-        <textarea id="reply" rows="2" maxlength="2000" placeholder="例　*窓へ歩く* いつ戻ったんだ？" aria-describedby="input-help"></textarea>
-        <div class="composer-footer">
-          <span class="hint" id="input-help"><code>ホムラ、おはよう</code> で呼びかけ。<code>*行動*</code> や <code>**行動**</code> で地の文。</span>
-          <button type="button" id="regenerate">↻ 再生成</button>
-          <button type="submit" id="send" class="primary" disabled>送信 <span aria-hidden="true">↗</span></button>
-        </div>
-        <p id="notice" role="status"></p>
-      </form>
     </section>
   </main>
 

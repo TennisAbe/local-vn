@@ -72,18 +72,32 @@ export function companionFor(scene, roster = cast) {
   return id && id !== PROTAGONIST && Object.hasOwn(roster, id) ? id : DEFAULT_COMPANION;
 }
 
-function* addressedCharacters(text, names) {
+function leadingCharacter(line, names) {
+  const actor = names.find(({ name }) => line.startsWith(name));
+  if (!actor) return;
+  const rest = line.slice(actor.name.length).replace(/^(?:さん|さま|様|ちゃん|くん|君|殿)/u, '').trimStart();
+  return { id: actor.id, rest };
+}
+
+function* addressedCharacters(text, names, present) {
   const speech = text.trim().replace(/^「([^「」]*)」$|^『([^『』]*)』$/u, (_, outer, inner) => outer ?? inner);
-  const greeting = /^(?:おはよ(?:う)?|こんにちは|こんばんは|おやすみ|ありがとう|お疲れさま|やあ|ねえ|ねぇ|なあ|おい)[、,\s]+/u;
+  const greeting = /^(?:おはよ(?:う)?|こんにちは|こんばんは|おやすみ|ありがとう|お疲れさま|やあ|ねえ|ねぇ|なあ|おい)[、,\s]*/u;
   const prompt = /^(?:おはよ|こんにち[はわ]|こんばん[はわ]|おやすみ|おかえり|お疲れ|ありがとう|久しぶり|やあ|よう$|どうした|どう思う|なにして|何して|元気|大丈夫|こっち|待って|聞いて|話そう|来て|起きて|いる$)/u;
+  const personalQuestion = /^は[、,\s]*(?:(?:今|さっき|最近)[、,\s]*)?(?:何|なに)(?:を|が|に)?(?:読|書|見|食|飲|作|探|選|考|し(?:て|た)|やって)/u;
   for (const sentence of speech.replace(/「[^」]*」|『[^』]*』/gu, '□').split(/[。.!?\n]+/u)) {
-    const line = sentence.trim().replace(greeting, '');
-    const match = names.find(({ name }) => {
-      if (!line.startsWith(name)) return false;
-      const rest = line.slice(name.length).replace(/^(?:さん|さま|様|ちゃん|くん|君|殿)/u, '').trimStart();
-      return rest === '' || /^[、,:]/u.test(rest) || prompt.test(rest);
-    });
-    if (match) yield match.id;
+    const line = sentence.trim();
+    const salutation = line.match(greeting);
+    let match = leadingCharacter(line.slice(salutation?.[0].length ?? 0), names);
+    while (match) {
+      const { id, rest } = match;
+      const separator = salutation && rest.match(/^(?:も(?=$|[、,]))?(?:(?:[、,]\s*)?(?:それに|あと(?:は)?|それから)[、,\s]*|[、,]\s*|と\s*)/u);
+      const next = separator && leadingCharacter(rest.slice(separator[0].length), names);
+      if (rest === '' || /^[、,:]/u.test(rest) || prompt.test(rest) || next || (salutation && rest === 'も')
+        || (present.has(id) && personalQuestion.test(rest))) {
+        yield id;
+      }
+      match = next;
+    }
   }
 }
 
@@ -91,24 +105,27 @@ export function* characterCues(scene, input, roster = cast, { allowSpeaking = tr
   const location = scene?.place ? '|' + RegExp.escape(scene.place.normalize('NFKC')) : '';
   const approach = `(?:(?:ここ|そこ|その場|部屋|室内|書庫|廊下|入口|戸口${location})(?:に|へ|から)|(?:扉|ドア)を開けて)*`;
   const carrying = '(?:[^。.!?、,\\n]{1,24}を(?:手に|持って|抱えて|携えて)\\s*)?';
-  const speaking = allowSpeaking ? '|口を開(?:いた|く)|話しかけ(?:た|る|てきた|てくる)' : '';
-  const cue = '(?:現れ(?:た|る)|姿を(?:現した|見せた|現す|見せる)|入って(?:きた|来た|くる|来る)|入室(?:した|する)|やって(?:きた|来た|くる|来る)|来(?:た|る)|登場(?:した|する)' + speaking + ')';
+  const speaking = '(?:(?:[^。.!?、,\n]{1,18}ながら|小声で|静かに|ぽつりと)[、,\\s]*)?(?:口を開(?:いた|く)|話しかけ(?:た|る|てきた|てくる)|言(?:った|う)|答え(?:た|る)|尋ね(?:た|る)|返事を(?:した|する)|(?:つぶや|呟)(?:いた|く))';
+  const cue = '(?:現れ(?:た|る)|姿を(?:現した|見せた|現す|見せる)|入って(?:きた|来た|くる|来る)|入室(?:した|する)|やって(?:きた|来た|くる|来る)|来(?:た|る)|登場(?:した|する))';
   const end = '(?=$|[、。.!\\s]|ので|から|けれど)';
   const names = Object.entries(roster).filter(([id]) => id !== PROTAGONIST).map(([id, character]) => {
     const name = character.name.normalize('NFKC');
     const subject = RegExp.escape(name) + '(?:が|は|も)\\s*';
     const leave = '(?:(?:その場|部屋|食堂|書庫' + location + ')(?:を|から))?(?:出(?:た|る|ていった|て行った)|(?:立ち)?去(?:った|る)|退室(?:した|する))';
-    return { id, name, entrance: new RegExp(subject + carrying + approach + cue + end, 'g'), departure: new RegExp(subject + leave + end, 'g') };
+    return { id, name, entrance: new RegExp(subject + carrying + approach + cue + end, 'g'),
+      speech: new RegExp(subject + speaking + end, 'g'), departure: new RegExp(subject + leave + end, 'g') };
   }).sort((left, right) => right.name.length - left.name.length);
+  const present = new Set(scene.participants ?? [scene.companion]);
   for (const { kind, text } of input) {
     const line = text.normalize('NFKC');
     if (kind === 'speech') {
-      for (const id of addressedCharacters(line, names)) yield { id, action: 'address' };
+      for (const id of addressedCharacters(line, names, present)) yield { id, action: 'address' };
       continue;
     }
     const narration = line.replace(/「[^」]*」|『[^』]*』/gu, ' ');
-    const cues = names.flatMap(({ id, entrance, departure }) => [
+    const cues = names.flatMap(({ id, entrance, speech, departure }) => [
       ...Array.from(narration.matchAll(entrance), match => ({ id, action: 'enter', index: match.index })),
+      ...(allowSpeaking ? Array.from(narration.matchAll(speech), match => ({ id, action: 'speak', index: match.index })) : []),
       ...Array.from(narration.matchAll(departure), match => ({ id, action: 'leave', index: match.index })),
     ]);
     cues.sort((left, right) => left.index - right.index);

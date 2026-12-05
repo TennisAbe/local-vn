@@ -49,6 +49,7 @@ export async function generateReply(session, turns, input, config) {
   const roster = config.cast ?? cast;
   const scene = sceneWithParticipants(session.scene, roster);
   const { companion: speaker, participants } = scene;
+  const addressed = config.addressed ?? [];
   const protagonist = session.protagonist ?? cast.protagonist.name;
   const visitors = sceneVisitors(scene, turns, input, roster, config.departed);
   const checks = new Map([...participants, ...visitors].map(id => [id, dialogueCheck(roster[id], protagonist)]));
@@ -100,7 +101,7 @@ export async function generateReply(session, turns, input, config) {
     '現在発言できる話者の ID: ' + actorList,
     ...(speaker ? ['主な会話相手は「' + roster[speaker].name + '」です。その場にいる他の人物も、自然なら会話に加わってください。毎回全員に発言させる必要はありません。', ...profiles]
       : ['いま場面に会話相手はいません。']),
-    ...(config.addressed ? [`今回「${roster[config.addressed].name}」が直接呼ばれました。本人の返事を必ず含め、ほかの人物に代わりに答えさせないでください。`] : []),
+    ...(addressed.length ? [`今回${addressed.map(id => `「${roster[id].name}」`).join('、')}が直接呼ばれました、または発言する人物として指定されました。指定された全員の台詞をそれぞれの話者 ID で必ず含め、他の人物に代わりに答えさせないでください。`] : []),
     ...(visitors.length ? ['自然に入室できる事情があるときだけ、次の候補から一人を加えても構いません。候補が入る場合は JSON に entrance を追加し、speaker に候補の話者 ID、text に本人の名前を含む短い登場の描写を書きます。登場しない場合は entrance を省略してください。候補以外を増やさないでください。候補: ' + JSON.stringify(visitors.map(id => ({ id, name: roster[id].name, profile: characterPrompt(roster[id]).slice(0, 540) })))]
       : ['今回は新しい人物を登場させないでください。']),
     'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
@@ -189,9 +190,10 @@ export async function generateReply(session, turns, input, config) {
       instructions.push('前回の台詞を、今の話題に沿って書き直してください。' + failure);
       continue;
     }
-    if (config.addressed && !speeches.some(block => block.speaker === config.addressed)) {
+    const missing = addressed.filter(id => !speeches.some(block => block.speaker === id));
+    if (missing.length) {
       failure = '呼びかけたキャラクターの返答を生成できませんでした。';
-      instructions.push(failure + ' 呼びかけられた本人の話者 ID で、今回の発言に答えてください。');
+      instructions.push(failure + ` 話者 ID ${missing.join('、')} の本人の台詞を含めて答えてください。`);
       continue;
     }
     const removedAllSpeech = requested.some(block => block.kind === 'speech') && !speeches.length;

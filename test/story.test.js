@@ -264,7 +264,35 @@ const groupCast = {
   ...cast,
   C000129: { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } },
   C000147: { name: 'パラム', profile: { pronoun: '私', address: 'ミカドさん' } },
+  C000156: { name: 'ワイズ', profile: { pronoun: '私', address: 'ミカド様' } },
 };
+
+test('連名で挨拶した人物はそろって参加し、本人への質問と地の文で指定した話者は本人が答える', async t => {
+  const greeting = parseInput('おはようシュカ、それにワイズも');
+  const { scene, addressed } = prepareScene(opening, greeting, groupCast, 'ミカド');
+  assert.deepEqual(scene.participants, ['shuka', 'C000156']);
+  assert.deepEqual(addressed, ['shuka', 'C000156']);
+
+  const question = parseInput('ワイズは何を読んでいるんだ？');
+  const questionWithoutWise = prepareScene(opening, question, groupCast, 'ミカド');
+  assert.deepEqual(questionWithoutWise.addressed, []);
+  assert.equal(questionWithoutWise.scene.companion, 'shuka');
+  assert.deepEqual(prepareScene(scene, question, groupCast, 'ミカド').addressed, ['C000156']);
+  assert.deepEqual(prepareScene(scene, parseInput('ワイズはどこに行った？'), groupCast, 'ミカド').addressed, []);
+  assert.deepEqual(prepareScene(opening, parseInput('*ワイズは照れながら言った*'), groupCast, 'ミカド').addressed, ['C000156']);
+
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    const prompt = messages[0].content;
+    assert.match(prompt, /「シュカ」、「ワイズ」が直接呼ばれました/);
+    const shuka = { kind: 'speech', speaker: 'shuka', text: '若様、いらしたか。' };
+    const wise = { kind: 'speech', speaker: 'C000156', text: 'おはようございます、ミカド様。' };
+    return completion({ blocks: prompt.includes('話者 ID C000156 の本人の台詞') ? [shuka, wise] : [shuka] });
+  });
+  const result = await generateReply({ ...storySession, scene }, [], greeting, { ...deepInfraConfig, cast: groupCast, addressed });
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(result.characterVoices.map(({ id }) => id), ['shuka', 'C000156']);
+});
 
 test('古いセーブから同席者を引き継ぎ、退室と場所の移動を反映する', () => {
   const previous = { ...opening, companion: 'C000129' };
@@ -348,7 +376,7 @@ test('再試行でも曖昧な話者や無断の登場が残ると、確認で�
     ] });
   });
   const result = await generateReply({ ...storySession, scene }, [], parseInput('ホムラ、どこに座る？'),
-    { ...deepInfraConfig, cast: groupCast, addressed: 'C000129' });
+    { ...deepInfraConfig, cast: groupCast, addressed: ['C000129'] });
   assert.equal(calls, 2);
   assert.deepEqual(result.blocks, [{ kind: 'speech', speaker: 'C000129', text: 'ミカド、この席が空いてるぞ。' }]);
 });
