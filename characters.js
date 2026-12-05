@@ -21,10 +21,10 @@ export function* entranceNames(narration) {
 export const profileFields = {
   pronoun: { label: '一人称', max: 40, context: 40 },
   address: { label: '主人公の呼び方', max: 60, context: 60 },
+  relationship: { label: 'ミカドとの関係', max: 1200, context: 420 },
   voice: { label: '口調・台詞例', max: 1200, context: 330 },
   personality: { label: '性格', max: 1200, context: 230 },
   background: { label: '基本設定', max: 1200, context: 260 },
-  relationship: { label: 'ミカドとの関係', max: 1200, context: 220 },
 };
 
 export function characterProfile(character) {

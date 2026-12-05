@@ -4,6 +4,7 @@ import { selectDialogueExamples } from './dialogue-examples.js';
 import { ReplyFormatError, resolveSpeaker, validateBlocks } from './reply-blocks.js';
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
 import { recallStory, recentTurnCount } from './story-memory.js';
+import { isIntimateScene, storyStyle } from './story-style.js';
 
 export { validateBlocks } from './reply-blocks.js';
 
@@ -67,6 +68,7 @@ export async function generateReply(session, turns, input, config) {
   const protagonist = session.protagonist ?? cast.protagonist.name;
   const speakAsMikado = config.speakAsMikado === true;
   const visitors = sceneVisitors(scene, turns, input, roster, config.departed);
+  const intimate = isIntimateScene(input, turns.at(-1), scene, session.awaitingReply);
   const checks = new Map([...participants, ...visitors].map(id => [id, dialogueCheck(roster[id], protagonist)]));
   const recent = turns.slice(-recentTurnCount);
   const protagonistText = new Set([...recent.flatMap(turn => turn.input), ...input].map(block => normalizeText(block.text)));
@@ -124,7 +126,8 @@ export async function generateReply(session, turns, input, config) {
   const references = new Map();
   const profiles = participants.map(id => {
     const character = roster[id];
-    const examples = selectDialogueExamples(id, character, config.sourceCast?.[id], protagonist, input).slice(0, id === speaker ? 3 : 1);
+    const examples = selectDialogueExamples(id, character, config.sourceCast?.[id], protagonist, input, { intimate })
+      .slice(0, id === speaker ? 3 : 1);
     references.set(id, new Set(examples.map(({ text }) => normalizeText(text))));
     return [`「${character.name}」の話者 ID は ${id}。\n` + characterPrompt(character),
       ...(examples.length ? ['口調と反応の参考例（台詞と出来事を流用しない） ' + JSON.stringify(examples)] : [])].join('\n');
@@ -151,7 +154,7 @@ export async function generateReply(session, turns, input, config) {
     'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
     ...(protagonistContext ? ['主人公のプロフィール:\n' + protagonistContext] : []),
     ...(mikadoExamples.length ? ['ミカドの口調例（文面を転載せず、今回の文脈に合わせる）: ' + JSON.stringify(mikadoExamples)] : []),
-    '台詞での誘いや提案には、会話相手自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
+    ...storyStyle(roster, [...participants, ...visitors], protagonist, intimate),
     '入力の地の文は、プレイヤーが場面に置いた人物の行動や出来事です。完了した出来事は、過去の返答と違っていても、今回起きた事実として受け取ってください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
     '過去の会話を転載しないでください。入力にない主人公の行動や内心を地の文で決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
