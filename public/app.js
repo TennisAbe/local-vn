@@ -57,8 +57,23 @@ function portrait(id, character) {
   const path = character?.portrait;
   if (image.getAttribute('src') === (path ?? null)) return;
   image.hidden = true;
+  delete image.dataset.failed;
   if (path) image.src = path;
   else image.removeAttribute('src');
+}
+
+function updatePortraitStatus() {
+  let message = '';
+  if (!Object.values(cast).some(character => character.portrait)) {
+    message = 'キャラクター資料が未取り込みです。立ち絵と追加キャラを使うには資料を取り込んでください。';
+  } else if (session) {
+    const missing = [select('protagonist-portrait'), select('companion-portrait')]
+      .filter(image => image.alt && (!image.hasAttribute('src') || image.dataset.failed))
+      .map(image => image.alt);
+    if (missing.length) message = `${missing.join('・')}の立ち絵を読み込めません。data/portraits を確認してください。`;
+  }
+  select('portrait-status-text').textContent = message;
+  select('portrait-status').hidden = !message;
 }
 
 function modelLabel(model, configured) {
@@ -114,6 +129,7 @@ function render(changedLine = true) {
   const visible = supporting?.speaker ?? companionId(session.scene);
   const companion = cast[visible];
   portrait('companion-portrait', companion);
+  updatePortraitStatus();
   select('stage').dataset.focus = block?.kind === 'speech' ? (block.speaker === 'protagonist' ? 'protagonist' : 'companion') : '';
   select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
   if (changedLine) select('reading').scrollTop = 0;
@@ -133,6 +149,7 @@ async function showList(ticket) {
   const { sessions, model, configured, cast: roster } = await api('');
   if (ticket !== navigation) return;
   cast = roster;
+  updatePortraitStatus();
   select('characters-button').disabled = busy;
   modelLabel(model, configured);
   select('session-list').replaceChildren(...sessions.map(item => {
@@ -429,8 +446,16 @@ document.querySelectorAll('[data-close]').forEach(button => {
   button.addEventListener('click', () => button.closest('dialog').close());
 });
 document.querySelectorAll('.cast-portrait').forEach(image => {
-  image.addEventListener('load', () => { image.hidden = false; });
-  image.addEventListener('error', () => { image.hidden = true; });
+  image.addEventListener('load', () => {
+    image.hidden = false;
+    delete image.dataset.failed;
+    if (session && image.id !== 'profile-portrait') updatePortraitStatus();
+  });
+  image.addEventListener('error', () => {
+    image.hidden = true;
+    image.dataset.failed = 'true';
+    if (session && image.id !== 'profile-portrait') updatePortraitStatus();
+  });
 });
 select('back').addEventListener('click', () => { location.hash = ''; });
 select('home').addEventListener('click', event => { if (busy) event.preventDefault(); });

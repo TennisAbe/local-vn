@@ -48,6 +48,8 @@ h1, h2, h3, p { margin: 0; }
 #model-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
 
 main { width: min(1140px, calc(100% - 48px)); margin: 0 auto 40px; }
+.portrait-status { max-width: 540px; margin: 14px auto 0; padding: 10px 14px; color: #ffbcaa; border: 1px solid var(--line); border-radius: 6px; }
+.portrait-status a { color: var(--gold); text-decoration: underline; }
 .list-heading { display: flex; justify-content: space-between; align-items: center; margin: 44px 0 22px; gap: 18px; }
 h1 { font-weight: 650; letter-spacing: .06em; }
 .list-heading h1 { font-size: clamp(25px, 3.5vw, 38px); }

@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { characterProfile, companionAfterEntrance, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
+import { characterProfile, companionAfterInput, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
 import { deepInfraModels } from './deepinfra.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
 import { generateReply, initialBlocks, opening, parseInput } from './story.js';
@@ -140,7 +140,7 @@ async function makeTurn(session, history, raw, scene) {
   if (!configured) throw new RequestError(503, '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。');
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
-  const nextScene = { ...scene, companion: companionAfterEntrance(scene, input, cast) };
+  const nextScene = { ...scene, companion: companionAfterInput(scene, input, cast) };
   const model = modelName();
   let reply;
   try {

@@ -21,6 +21,10 @@
   </header>
 
   <main>
+    <p id="portrait-status" class="portrait-status" hidden>
+      <span id="portrait-status-text" role="status"></span>
+      <a href="https://github.com/TennisAbe/local-vn#キャラクターの立ち絵" target="_blank" rel="noopener">立ち絵の取り込み手順</a>
+    </p>
     <section id="list-view" aria-labelledby="list-title">
       <div class="list-heading">
         <h1 id="list-title">シナリオ</h1>
@@ -64,7 +68,7 @@
         <label for="reply">主人公の入力</label>
         <textarea id="reply" rows="2" maxlength="2000" placeholder="例　*窓へ歩く* いつ戻ったんだ？" aria-describedby="input-help"></textarea>
         <div class="composer-footer">
-          <span class="hint" id="input-help"><code>*地の文*</code> と発言を組み合わせて入力できます</span>
+          <span class="hint" id="input-help"><code>ホムラ、おはよう</code> で会話相手を切り替え。<code>*地の文*</code> も入力できます。</span>
           <button type="button" id="regenerate">↻ 再生成</button>
           <button type="submit" id="send" class="primary" disabled>送信 <span aria-hidden="true">↗</span></button>
         </div>

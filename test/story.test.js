@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cast, companionAfterEntrance, dialogueCheck } from '../characters.js';
+import { cast, companionAfterInput, dialogueCheck } from '../characters.js';
 import { dialogueExamplesFor, selectDialogueExamples } from '../dialogue-examples.js';
 import { generateReply, opening, parseInput, validateBlocks } from '../story.js';
 
@@ -224,16 +224,31 @@ test('話者の指定を省略した返信も、設定に反する一人称な�
 test('地の文に登場した登録キャラを、その場面の会話相手にする', () => {
   const roster = { ...cast, C900001: { name: 'アオ' }, C900002: { name: 'アキ' } };
   const scene = { ...opening, place: '展望室' };
-  const after = raw => companionAfterEntrance(scene, parseInput(raw), roster);
+  const after = raw => companionAfterInput(scene, parseInput(raw), roster);
   assert.equal(after('*するとそこにアオが現れた*'), 'C900001');
   assert.equal(after('*アオが展望室に入ってきた* おはよう'), 'C900001');
   assert.equal(after('*アキが来た。アオは扉を開けて入ってくる。*'), 'C900001');
   assert.equal(after('*アオが現れた* やあ *アキもやってきた*'), 'C900002');
+  assert.equal(after('*アオが口を開いた*'), 'C900001');
   assert.equal(after('*アオが現れなかった。*'), 'shuka');
   assert.equal(after('*アオが来たら話を聞こう。*'), 'shuka');
   assert.equal(after('*日記に「アオが来た」と書く。*'), 'shuka');
   assert.equal(after('アオが来た？'), 'shuka');
   assert.equal(after('アオはどうしている？'), 'shuka');
+});
+
+test('登録キャラへの明示的な呼びかけで会話相手を切り替える', () => {
+  const roster = { ...cast, C000129: { name: 'ホムラ' }, C000136: { name: 'ヤミ' } };
+  const after = raw => companionAfterInput(opening, parseInput(raw), roster);
+  for (const input of ['ホムラおはよう', 'ホムラ、おはよう！', 'ﾎﾑﾗおはよう', 'おはよう、ホムラ', '「ホムラ、聞いて」', 'ねえ、ホムラさん！']) {
+    assert.equal(after(input), 'C000129', input);
+  }
+  assert.equal(after('*ヤミが現れた* ホムラおはよう'), 'C000129');
+  assert.equal(after('ホムラおはよう。ヤミはどこだ？'), 'C000129');
+  assert.equal(after('ホムラおはよう。ヤミ、こっちも来て！'), 'C000136');
+  for (const input of ['ホムラはどうしている？', 'ホムラさんに聞こう', 'ホムラの部屋に行こう', '日記に「でも。ホムラ、おはよう」と書いた', 'ミカド、おはよう']) {
+    assert.equal(after(input), 'shuka', input);
+  }
 });
 
 test('提案が変わったときは履歴の重複を減らし、同じ台詞なら作り直す', async t => {
