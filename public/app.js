@@ -2,6 +2,8 @@ const select = id => document.getElementById(id);
 const reply = select('reply');
 const notice = select('notice');
 const createForm = select('create-form');
+const locationDialog = select('location-dialog');
+const locationForm = select('location-form');
 const candidateDialog = select('candidate-dialog');
 const modelsForm = select('model-form');
 const charactersForm = select('characters-form');
@@ -9,6 +11,7 @@ const characterPicker = select('character-picker');
 
 let session;
 let cast = {};
+let locations = [];
 let candidate;
 let busy = false;
 let listScroll = 0;
@@ -37,9 +40,7 @@ function element(tag, text, className) {
 }
 
 function blocks() {
-  const lastTurn = session.turns.at(-1);
-  if (companionId(lastTurn?.scene) !== companionId(session.scene)) return [];
-  return lastTurn?.blocks ?? session.intro;
+  return session.awaitingReply ? [] : session.turns.at(-1)?.blocks ?? session.intro;
 }
 
 function companionId(scene) {
@@ -51,8 +52,7 @@ function speakerName(id) {
   return id === 'protagonist' ? session.protagonist : cast[id]?.name;
 }
 
-function portrait(id, character) {
-  const image = select(id);
+function portrait(image, character) {
   image.alt = character?.name ?? '';
   const path = character?.portrait;
   if (image.getAttribute('src') === (path ?? null)) return;
@@ -62,18 +62,65 @@ function portrait(id, character) {
   else image.removeAttribute('src');
 }
 
+function watchPortrait(image, onChange = () => {}) {
+  image.addEventListener('load', () => {
+    image.hidden = false;
+    delete image.dataset.failed;
+    onChange();
+  });
+  image.addEventListener('error', () => {
+    image.hidden = true;
+    image.dataset.failed = 'true';
+    onChange();
+  });
+}
+
+function renderPortraits(items, speaker) {
+  const row = select('cast-row');
+  const upcoming = new Set(items.slice(session.cursor + 1).map(block => block.arrival).filter(Boolean));
+  const present = session.scene.participants.filter(id => Object.hasOwn(cast, id) && !upcoming.has(id));
+  const priority = [...new Set([speaker, session.scene.companion, ...present])].filter(id => present.includes(id)).slice(0, 3);
+  const visible = ['protagonist', ...present.filter(id => priority.includes(id))];
+  const actor = Object.values(cast).find(character => character.name === session.protagonist);
+  const signature = JSON.stringify([session.protagonist, visible]);
+  if (row.dataset.characters !== signature) {
+    row.dataset.characters = signature;
+    row.replaceChildren(...visible.map(id => {
+      const slot = element('div', '', 'cast-slot');
+      slot.dataset.character = id;
+      const image = element('img', '', 'cast-portrait');
+      image.hidden = true;
+      watchPortrait(image, updatePortraitStatus);
+      slot.append(image);
+      portrait(image, id === 'protagonist' ? actor : cast[id]);
+      return slot;
+    }));
+  }
+  for (const slot of row.children) {
+    slot.dataset.speaking = String(slot.dataset.character === speaker);
+  }
+  row.dataset.count = visible.length;
+  row.classList.toggle('has-speaker', Boolean(speaker));
+  updatePortraitStatus();
+}
+
 function updatePortraitStatus() {
   let message = '';
   if (!Object.values(cast).some(character => character.portrait)) {
     message = 'キャラクター資料が未取り込みです。立ち絵と追加キャラを使うには資料を取り込んでください。';
   } else if (session) {
-    const missing = [select('protagonist-portrait'), select('companion-portrait')]
+    const missing = [...select('cast-row').querySelectorAll('img')]
       .filter(image => image.alt && (!image.hasAttribute('src') || image.dataset.failed))
       .map(image => image.alt);
     if (missing.length) message = `${missing.join('・')}の立ち絵を読み込めません。data/portraits を確認してください。`;
   }
   select('portrait-status-text').textContent = message;
   select('portrait-status').hidden = !message;
+}
+
+function backgroundFor(place) {
+  const image = locations.find(location => location.name === place)?.image;
+  return image ? `url("${image}")` : null;
 }
 
 function modelLabel(model, configured) {
@@ -110,6 +157,7 @@ function controls() {
   select('model-button').disabled = busy;
   select('characters-button').disabled = busy || !Object.keys(cast).length;
   select('accept').disabled = busy;
+  select('location-button').disabled = busy;
 }
 
 function render(changedLine = true) {
@@ -117,20 +165,14 @@ function render(changedLine = true) {
   select('novel-title').textContent = session.title;
   select('place').textContent = place;
   select('scene-meta').textContent = [time, weather, mood].join(' · ');
-  portrait('protagonist-portrait', Object.values(cast).find(character => character.name === session.protagonist));
-  select('stage').classList.toggle('library', place === '古書庫');
+  select('stage').style.setProperty('--place-image', backgroundFor(place));
 
   const items = blocks();
   const block = items[session.cursor];
   const speaker = block?.kind === 'speech' ? speakerName(block.speaker) : '';
   select('speaker').textContent = speaker || '';
   select('speaker').hidden = !speaker;
-  const supporting = items.slice(0, session.cursor + 1).findLast(item => item.kind === 'speech' && item.speaker !== 'protagonist');
-  const visible = supporting?.speaker ?? companionId(session.scene);
-  const companion = cast[visible];
-  portrait('companion-portrait', companion);
-  updatePortraitStatus();
-  select('stage').dataset.focus = block?.kind === 'speech' ? (block.speaker === 'protagonist' ? 'protagonist' : 'companion') : '';
+  renderPortraits(items, block?.kind === 'speech' ? block.speaker : null);
   select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
   if (changedLine) select('reading').scrollTop = 0;
   select('page').textContent = items.length ? `${session.cursor + 1} / ${items.length}` : '';
@@ -146,9 +188,11 @@ async function showList(ticket) {
   select('novel-view').hidden = true;
   select('list-view').hidden = false;
   select('history-button').hidden = true;
-  const { sessions, model, configured, cast: roster } = await api('');
+  const { sessions, model, configured, cast: roster, locations: places } = await api('');
   if (ticket !== navigation) return;
   cast = roster;
+  locations = places;
+  select('location-list').replaceChildren(...locations.map(({ name }) => new Option(name, name)));
   updatePortraitStatus();
   select('characters-button').disabled = busy;
   modelLabel(model, configured);
@@ -165,7 +209,7 @@ async function showList(ticket) {
     const date = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.updatedAt));
     footer.append(element('time', date), element('span', '再開 →'));
     link.append(details, footer);
-    if (item.scene.place === '古書庫') link.classList.add('library');
+    link.style.setProperty('--place-image', backgroundFor(item.scene.place));
     return link;
   }));
   scrollTo(0, listScroll);
@@ -232,17 +276,17 @@ function turnVoice(turn) {
   const details = document.createElement('details');
   details.className = 'turn-voice';
   details.append(element('summary', '生成時のキャラ設定'));
-  const voice = turn.characterVoice;
-  if (!voice) {
+  const voices = turn.characterVoices ?? (turn.characterVoice ? [turn.characterVoice] : []);
+  if (!voices.length) {
     details.append(element('p', 'このターンの生成時設定は記録されていません。'));
     return details;
   }
   const settings = document.createElement('dl');
-  const rows = [
+  const rows = voices.flatMap(voice => [
     ['話者', `${voice.name}（${voice.id}）`],
     ['一人称', voice.pronoun],
     ['主人公の呼び方', voice.address],
-  ];
+  ]);
   if (typeof turn.thinking === 'boolean') rows.push(['Thinking', turn.thinking ? 'ON' : 'OFF']);
   if (turn.usage) {
     const { input, output, cached } = turn.usage;
@@ -282,6 +326,31 @@ select('next').addEventListener('click', () => perform(async (active, post) => {
   session = saved;
   render();
 }));
+
+select('location-button').addEventListener('click', () => {
+  const picker = locationForm.elements.namedItem('place');
+  const groups = [new Option('移動先を選択', ''), ...[false, true].map(privateRoom => {
+    const group = document.createElement('optgroup');
+    group.label = privateRoom ? '自室' : '共用室';
+    group.append(...locations.filter(location => location.privateRoom === privateRoom).map(({ name }) => new Option(name, name)));
+    return group;
+  })];
+  picker.replaceChildren(...groups);
+  picker.value = locations.some(location => location.name === session.scene.place) ? session.scene.place : '';
+  locationForm.querySelector('.dialog-error').textContent = '';
+  locationDialog.showModal();
+});
+locationForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const status = locationForm.querySelector('.dialog-error');
+  perform(async (active, post) => {
+    const saved = await post('location', { place: locationForm.elements.namedItem('place').value });
+    if (session !== active) return;
+    session = saved;
+    locationDialog.close();
+    render();
+  }, { status });
+});
 
 select('history-button').addEventListener('click', () => {
   const entries = session.turns.map((turn, index) => {
@@ -330,7 +399,7 @@ select('regenerate').addEventListener('click', () => perform(async (active, post
   candidateDialog.querySelector('.dialog-error').textContent = '';
   const content = select('candidate-content');
   content.replaceChildren(...candidate.turn.blocks.map(historyBlock));
-  if (candidate.turn.characterVoice) content.prepend(turnVoice(candidate.turn));
+  if (candidate.turn.characterVoice || candidate.turn.characterVoices) content.prepend(turnVoice(candidate.turn));
   candidateDialog.showModal();
 }, { message: '返信を再生成中…' }));
 
@@ -401,7 +470,7 @@ async function loadCharacter() {
   examples.hidden = true;
   examples.open = false;
   fields.disabled = submit.disabled = true;
-  portrait('profile-portrait', cast[id]);
+  portrait(select('profile-portrait'), cast[id]);
   status.textContent = '設定を読み込み中…';
   try {
     const { profile, dialogueExamples } = await request('/api/characters/' + encodeURIComponent(id));
@@ -445,18 +514,7 @@ charactersForm.addEventListener('submit', async event => {
 document.querySelectorAll('[data-close]').forEach(button => {
   button.addEventListener('click', () => button.closest('dialog').close());
 });
-document.querySelectorAll('.cast-portrait').forEach(image => {
-  image.addEventListener('load', () => {
-    image.hidden = false;
-    delete image.dataset.failed;
-    if (session && image.id !== 'profile-portrait') updatePortraitStatus();
-  });
-  image.addEventListener('error', () => {
-    image.hidden = true;
-    image.dataset.failed = 'true';
-    if (session && image.id !== 'profile-portrait') updatePortraitStatus();
-  });
-});
+watchPortrait(select('profile-portrait'));
 select('back').addEventListener('click', () => { location.hash = ''; });
 select('home').addEventListener('click', event => { if (busy) event.preventDefault(); });
 window.addEventListener('hashchange', route);

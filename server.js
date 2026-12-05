@@ -4,9 +4,10 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { characterProfile, companionAfterInput, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
+import { characterProfile, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
 import { deepInfraModels } from './deepinfra.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
+import { locationFor, locations, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
 import { generateReply, initialBlocks, opening, parseInput } from './story.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -61,7 +62,7 @@ const cast = Object.fromEntries(Object.entries(sourceCast).map(([id, character])
 }]));
 
 function newSession(id, title, protagonist, scene, intro = []) {
-  return { id, title, protagonist, scene, intro, turns: [], cursor: 0, updatedAt: new Date().toISOString() };
+  return { id, title, protagonist, scene: sceneWithParticipants(scene, cast), intro, turns: [], cursor: 0, updatedAt: new Date().toISOString() };
 }
 insert.run('dawn', JSON.stringify(newSession('dawn', '夜明けの書庫', cast.protagonist.name, opening, initialBlocks)));
 db.prepare(`
@@ -78,7 +79,8 @@ class RequestError extends Error {
 }
 
 function load(row) {
-  return { ...JSON.parse(row.state), revision: row.revision };
+  const session = JSON.parse(row.state);
+  return { ...session, scene: resumeScene(session, cast), revision: row.revision };
 }
 
 function store(previous, next, touch = true) {
@@ -102,8 +104,9 @@ function sceneFrom(data) {
   if (typeof companion !== 'string' || companion === PROTAGONIST || !Object.hasOwn(cast, companion)) {
     throw new RequestError(400, '登録済みの会話相手を選んでください。');
   }
+  const place = field(data?.place, '場所');
   return {
-    place: field(data?.place, '場所'),
+    place: locationFor(place)?.name ?? place,
     time: field(data?.time, '時間帯'),
     weather: field(data?.weather, '天候'),
     mood: field(data?.mood, '雰囲気'),
@@ -136,21 +139,26 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-async function makeTurn(session, history, raw, scene) {
+async function makeTurn(session, history, raw, sceneBefore) {
   if (!configured) throw new RequestError(503, '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。');
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
-  const nextScene = { ...scene, companion: companionAfterInput(scene, input, cast) };
+  const { scene, addressed, departed } = prepareScene(sceneBefore, input, cast, session.protagonist);
   const model = modelName();
   let reply;
   try {
-    reply = await generateReply({ ...session, scene: nextScene }, history, input, {
-      cast, sourceCast, model, thinking: thinkingFor(model), apiKey,
+    reply = await generateReply({ ...session, scene }, history, input, {
+      cast, sourceCast, model, thinking: thinkingFor(model), apiKey, addressed, departed,
     });
   } catch (error) {
     throw new RequestError(502, error.message);
   }
-  return { raw, input, ...reply, scene: nextScene, createdAt: new Date().toISOString() };
+  const arrival = reply.blocks.find(block => block.arrival)?.arrival;
+  if (arrival) {
+    scene.participants.push(arrival);
+    scene.companion ??= arrival;
+  }
+  return { raw, input, ...reply, scene, sceneBefore, createdAt: new Date().toISOString() };
 }
 
 async function modelsSettings(req, res) {
@@ -199,7 +207,7 @@ const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
-  ['/library.webp', ['library.webp', 'image/webp']],
+  ...locations.map(({ image }) => [image, [image.slice(1), 'image/webp']]),
 ]);
 const portraitFiles = new Map(Object.values(cast).filter(character => character.portrait).map(character =>
   [character.portrait, resolve(portraits, character.ref + '.png')]
@@ -207,6 +215,7 @@ const portraitFiles = new Map(Object.values(cast).filter(character => character.
 const publicCast = Object.fromEntries(Object.entries(cast).map(([id, { name, portrait, world }]) =>
   [id, { name, portrait, world }]
 ));
+const publicLocations = locations.map(({ name, image, owner }) => ({ name, image, privateRoom: Boolean(owner) }));
 
 const server = createServer(async (req, res) => {
   try {
@@ -232,7 +241,7 @@ const server = createServer(async (req, res) => {
           const { id, title, protagonist, scene, updatedAt } = load(row);
           return { id, title, protagonist, scene, updatedAt };
         }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        return json(res, 200, { sessions, model: modelName(), configured, cast: publicCast });
+        return json(res, 200, { sessions, model: modelName(), configured, cast: publicCast, locations: publicLocations });
       }
       if (req.method === 'POST') {
         const data = await body(req);
@@ -241,7 +250,7 @@ const server = createServer(async (req, res) => {
         return json(res, 201, { ...session, revision: 0 });
       }
     }
-    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|cursor))?$/);
+    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|cursor|location))?$/);
     if (!match) throw new RequestError(404, '指定されたページが見つかりません。');
     const [, id, action] = match;
     const row = get.get(id);
@@ -253,22 +262,30 @@ const server = createServer(async (req, res) => {
     if (generating.has(id) || data.revision !== session.revision) {
       throw new RequestError(409, '生成中、または進行が更新されています。シナリオを開き直してください。');
     }
-    const { turns, intro } = session;
+    const { turns } = session;
     const previous = turns.at(-1);
 
     if (action === 'cursor') {
-      const count = (previous?.blocks ?? intro).length;
+      const count = readingBlocks(session).length;
       if (!Number.isInteger(data.cursor) || data.cursor < 0 || data.cursor >= count) {
         throw new RequestError(400, '発言の位置が不正です。');
       }
       return json(res, 200, store(session, { ...session, cursor: data.cursor }, false));
+    }
+    if (action === 'location') {
+      const location = locationFor(field(data.place, '場所'));
+      if (!location) throw new RequestError(400, '場所を一覧から選んでください。');
+      if (location.name === session.scene.place) return json(res, 200, session);
+      const moved = store(session, { ...session, scene: { ...session.scene, place: location.name }, cursor: 0, awaitingReply: true });
+      pending.delete(id);
+      return json(res, 200, moved);
     }
     if (action === 'accept') {
       const candidate = pending.get(id);
       if (!candidate || candidate.token !== data.token || candidate.revision !== session.revision) {
         throw new RequestError(409, 'もう一度再生成して、採用する返信を選んでください。');
       }
-      const saved = store(session, { ...session, turns: [...turns.slice(0, -1), candidate.turn], scene: candidate.turn.scene, cursor: 0 });
+      const saved = store(session, { ...session, turns: [...turns.slice(0, -1), candidate.turn], scene: candidate.turn.scene, cursor: 0, awaitingReply: false });
       pending.delete(id);
       return json(res, 200, saved);
     }
@@ -278,12 +295,12 @@ const server = createServer(async (req, res) => {
       if (action === 'turns') {
         field(data.raw, '入力', 2000);
         const turn = await makeTurn(session, turns, data.raw, session.scene);
-        const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0 });
+        const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0, awaitingReply: false });
         pending.delete(id);
         return json(res, 201, saved);
       }
-      if (!previous) throw new RequestError(400, '再生成できる返信がありません。');
-      const turn = await makeTurn(session, turns.slice(0, -1), previous.raw, previous.scene);
+      if (!previous || session.awaitingReply) throw new RequestError(400, '再生成できる返信がありません。');
+      const turn = await makeTurn(session, turns.slice(0, -1), previous.raw, previous.sceneBefore ?? session.scene);
       const token = randomUUID();
       pending.set(id, { token, turn, revision: session.revision });
       return json(res, 200, { token, turn });

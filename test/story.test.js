@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cast, companionAfterInput, dialogueCheck } from '../characters.js';
+import { cast, dialogueCheck } from '../characters.js';
 import { dialogueExamplesFor, selectDialogueExamples } from '../dialogue-examples.js';
+import { locationFor, locations, prepareScene, resumeScene } from '../scenes.js';
 import { generateReply, opening, parseInput, validateBlocks } from '../story.js';
 
 test('自由入力を順番に分類し、閉じていない記号を保持する', () => {
@@ -218,13 +219,13 @@ test('話者の指定を省略した返信も、設定に反する一人称な�
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ blocks: [{ kind: 'speech', text }] }));
   await assert.rejects(generateReply({ ...storySession, scene }, [], parseInput('これからどうする？'), config), /一人称「俺」を設定の「アタシ」/);
   assert.equal(fetch.mock.callCount(), 2);
-  assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: '他のキャラ', text }] }, id, config.cast[id]));
+  assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: '他のキャラ', text }] }, [id], config.cast));
 });
 
 test('地の文に登場した登録キャラを、その場面の会話相手にする', () => {
   const roster = { ...cast, C900001: { name: 'アオ' }, C900002: { name: 'アキ' } };
   const scene = { ...opening, place: '展望室' };
-  const after = raw => companionAfterInput(scene, parseInput(raw), roster);
+  const after = raw => prepareScene(scene, parseInput(raw), roster, 'ミカド').scene.companion;
   assert.equal(after('*するとそこにアオが現れた*'), 'C900001');
   assert.equal(after('*アオが展望室に入ってきた* おはよう'), 'C900001');
   assert.equal(after('*アキが来た。アオは扉を開けて入ってくる。*'), 'C900001');
@@ -239,7 +240,7 @@ test('地の文に登場した登録キャラを、その場面の会話相手�
 
 test('登録キャラへの明示的な呼びかけで会話相手を切り替える', () => {
   const roster = { ...cast, C000129: { name: 'ホムラ' }, C000136: { name: 'ヤミ' } };
-  const after = raw => companionAfterInput(opening, parseInput(raw), roster);
+  const after = raw => prepareScene(opening, parseInput(raw), roster, 'ミカド').scene.companion;
   for (const input of ['ホムラおはよう', 'ホムラ、おはよう！', 'ﾎﾑﾗおはよう', 'おはよう、ホムラ', '「ホムラ、聞いて」', 'ねえ、ホムラさん！']) {
     assert.equal(after(input), 'C000129', input);
   }
@@ -249,6 +250,56 @@ test('登録キャラへの明示的な呼びかけで会話相手を切り替�
   for (const input of ['ホムラはどうしている？', 'ホムラさんに聞こう', 'ホムラの部屋に行こう', '日記に「でも。ホムラ、おはよう」と書いた', 'ミカド、おはよう']) {
     assert.equal(after(input), 'shuka', input);
   }
+});
+
+const groupCast = {
+  ...cast,
+  C000129: { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } },
+  C000147: { name: 'パラム', profile: { pronoun: '私', address: 'ミカドさん' } },
+};
+
+test('古いセーブから同席者を引き継ぎ、退室と場所の移動を反映する', () => {
+  const previous = { ...opening, companion: 'C000129' };
+  const scene = resumeScene({ scene: previous, intro: [{ kind: 'speech', speaker: 'shuka' }], turns: [{ scene: previous }] }, groupCast);
+  assert.deepEqual(scene.participants, ['shuka', 'C000129']);
+  const move = parseInput('*シュカが立ち去った。ミカドとホムラは食堂へ移動した*');
+  const next = prepareScene(scene, move, groupCast, 'ミカド').scene;
+  assert.equal(next.place, '食堂');
+  assert.deepEqual(next.participants, ['C000129']);
+  assert.equal(prepareScene(scene, parseInput('*ホムラが食堂へ移動した*'), groupCast, 'ミカド').scene.place, '古書庫');
+  assert.equal(prepareScene(scene, parseInput('食堂に行く？'), groupCast, 'ミカド').scene.place, '古書庫');
+  assert.equal(prepareScene(scene, parseInput('自室に戻った'), groupCast, 'ミカド').scene.place, 'ミカドの自室');
+  assert.equal(locationFor('ヤミの部屋').name, 'ヤミの自室');
+  assert.equal(locations.length, 23);
+});
+
+test('呼びかけた相手と同席者が個別の話者として返答し、部屋の候補を途中で登場させる', async t => {
+  const input = parseInput('*食堂に移動した* ホムラ、おはよう');
+  const { scene, addressed, departed } = prepareScene(opening, input, groupCast, 'ミカド');
+  assert.deepEqual(scene.participants, ['shuka', 'C000129']);
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /「シュカ」の話者 ID は shuka。/);
+    assert.match(messages[0].content, /「ホムラ」が直接呼ばれました/);
+    assert.match(messages[0].content, /"id":"C000147","name":"パラム"/);
+    const partner = ++calls === 1 ? '俺に任せろ。' : 'アタシもまだ朝飯食ってないぞ！';
+    return completion({
+      event: 'ミカドたちは書庫を出て食堂の席に着いた。',
+      entrance: { speaker: 'C000147', text: 'パラムが盆を手に食堂へ入ってきた。' },
+      blocks: [
+        { kind: 'speech', speaker: 'C000129', text: partner },
+        { kind: 'speech', speaker: 'シュカ', text: '若様、席を空けておいたぞ。' },
+        { kind: 'speech', speaker: 'C000147', text: 'ミカドさん、何か温かいものはいかが？' },
+      ],
+    });
+  });
+  const result = await generateReply({ ...storySession, scene }, [], input, { ...deepInfraConfig, cast: groupCast, addressed, departed });
+  assert.equal(calls, 2);
+  assert.equal(result.blocks[1].arrival, 'C000147');
+  assert.deepEqual(result.characterVoices.map(actor => actor.id), ['C000129', 'shuka', 'C000147']);
+  assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', text: 'おはよう' }] }, scene.participants, groupCast));
+  assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: 'C000147', text: 'おはよう' }] }, scene.participants, groupCast));
 });
 
 test('提案が変わったときは履歴の重複を減らし、同じ台詞なら作り直す', async t => {
@@ -317,7 +368,7 @@ test('場面で選択したキャラの口調を指定し、そのキャラの�
   });
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(reply.blocks, [{ kind: 'speech', speaker: 'C900001', text: '待ってたぞ、ミカド。' }]);
-  assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: 'shuka', text: 'おはよう。' }] }, 'C900001', character));
+  assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: 'shuka', text: 'おはよう。' }] }, ['C900001'], { C900001: character }));
 });
 
 test('誘いは主人公の台詞、成立した出来事は地の文として次の反応を求める', async t => {
@@ -341,7 +392,7 @@ test('誘いは主人公の台詞、成立した出来事は地の文として�
       return completion({ blocks: [refusal] });
     }
     assert.deepEqual(current, [{ kind: 'narration', text: 'だがシュカはキスをした' }]);
-    assert.deepEqual(JSON.parse(messages[2].content).blocks, [{ kind: 'speech', text: refusal.text }]);
+    assert.deepEqual(JSON.parse(messages[2].content).blocks, [refusal]);
     assert.match(rules, /"event":"出来事の描写"/);
     const response = ++eventAttempts === 1 ? { blocks: [reaction] } : { event: moment, blocks: [reaction] };
     return completion(response);

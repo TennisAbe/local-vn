@@ -41,18 +41,12 @@
         <span id="save-state" class="saved" aria-live="polite">自動保存</span>
       </div>
       <div class="stage" id="stage">
-        <div class="scene-label">
+        <button type="button" class="scene-label" id="location-button" aria-label="場所を変更">
           <span class="scene-mark" aria-hidden="true">✧</span>
-          <div><strong id="place"></strong><span id="scene-meta"></span></div>
-        </div>
-        <div class="cast-row">
-          <div class="cast-slot">
-            <img id="protagonist-portrait" class="cast-portrait" alt="" hidden>
-          </div>
-          <div class="cast-slot">
-            <img id="companion-portrait" class="cast-portrait" alt="" hidden>
-          </div>
-        </div>
+          <span><strong id="place"></strong><span id="scene-meta"></span></span>
+          <span aria-hidden="true">›</span>
+        </button>
+        <div class="cast-row" id="cast-row"></div>
         <section class="reader" aria-label="現在の発言">
           <div id="reading" aria-live="polite" tabindex="0">
             <span class="speaker" id="speaker" hidden></span>
@@ -68,7 +62,7 @@
         <label for="reply">主人公の入力</label>
         <textarea id="reply" rows="2" maxlength="2000" placeholder="例　*窓へ歩く* いつ戻ったんだ？" aria-describedby="input-help"></textarea>
         <div class="composer-footer">
-          <span class="hint" id="input-help"><code>ホムラ、おはよう</code> で会話相手を切り替え。<code>*地の文*</code> も入力できます。</span>
+          <span class="hint" id="input-help"><code>ホムラ、おはよう</code> で呼びかけ。<code>*食堂に移動した*</code> で場所を変更。</span>
           <button type="button" id="regenerate">↻ 再生成</button>
           <button type="submit" id="send" class="primary" disabled>送信 <span aria-hidden="true">↗</span></button>
         </div>
@@ -127,7 +121,7 @@
       <div class="fields">
         <label>タイトル<input name="title" required maxlength="80"></label>
         <label>主人公<input name="protagonist" required maxlength="80"></label>
-        <label>場所<input name="place" value="古書庫" required maxlength="80"></label>
+        <label>場所<input name="place" value="古書庫" list="location-list" required maxlength="80"></label>
         <label>時間帯<input name="time" value="夜明け" required maxlength="80"></label>
         <label>天候<input name="weather" value="薄曇り" required maxlength="80"></label>
         <label>雰囲気<input name="mood" value="静寂" required maxlength="80"></label>
@@ -135,6 +129,16 @@
       </div>
       <p class="dialog-error" role="status"></p>
       <button type="submit" class="primary">はじめる</button>
+    </form>
+  </dialog>
+  <datalist id="location-list"></datalist>
+
+  <dialog id="location-dialog" aria-labelledby="location-title">
+    <form id="location-form">
+      <div class="dialog-heading"><h2 id="location-title">場所を変更</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <label class="settings-label">移動先<select name="place" required></select></label>
+      <p class="dialog-error" role="status"></p>
+      <div class="dialog-actions"><button type="submit" class="primary">移動する</button></div>
     </form>
   </dialog>
 
