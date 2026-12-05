@@ -68,7 +68,7 @@ export async function generateReply(session, turns, input, config) {
   const protagonist = session.protagonist ?? cast.protagonist.name;
   const speakAsMikado = config.speakAsMikado === true;
   const visitors = sceneVisitors(scene, turns, input, roster, config.departed);
-  const intimate = isIntimateScene(input, turns.at(-1), scene, session.awaitingReply);
+  const intimate = isIntimateScene(input, turns, scene, session.awaitingReply);
   const checks = new Map([...participants, ...visitors].map(id => [id, dialogueCheck(roster[id], protagonist)]));
   const recent = turns.slice(-recentTurnCount);
   const protagonistText = new Set([...recent.flatMap(turn => turn.input), ...input].map(block => normalizeText(block.text)));

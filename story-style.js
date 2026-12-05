@@ -7,13 +7,22 @@ export function hasIntimateCue(text) {
   return intimateCue.test(text.normalize('NFKC'));
 }
 
-export function isIntimateScene(input, previous, scene, moved) {
-  const text = input.map(block => block.text.trim()).join(' ');
+const inputText = blocks => blocks.map(block => block.text.trim()).join(' ');
+
+export function isIntimateScene(input, turns, scene, moved) {
+  const text = inputText(input);
   if (hasIntimateCue(text)) return true;
-  if (moved || !previous?.scene || previous.scene.place !== scene.place || !continuation.test(text)) return false;
-  const previousActors = previous.scene.participants ?? [previous.scene.companion];
-  return previousActors.some(id => scene.participants.includes(id))
-    && [...previous.input, ...previous.blocks].some(block => hasIntimateCue(block.text));
+  if (moved || !continuation.test(text)) return false;
+  for (let index = turns.length - 1; index >= 0; index--) {
+    const previous = turns[index];
+    if (!previous.scene || previous.scene.place !== scene.place) return false;
+    const previousActors = previous.scene.participants ?? [previous.scene.companion];
+    if (!previousActors.some(id => scene.participants.includes(id))) return false;
+    const previousText = inputText(previous.input);
+    if (hasIntimateCue(previousText) || previous.blocks.some(block => hasIntimateCue(block.text))) return true;
+    if (!continuation.test(previousText)) return false;
+  }
+  return false;
 }
 
 export function storyStyle(roster, candidates, protagonist, intimate) {

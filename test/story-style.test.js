@@ -43,17 +43,28 @@ test('親密な場面では既出の反応を繰り返さず、短い続きで�
   const previous = { scene, input: parseInput('*クイナにキスをした*'), blocks: [
     { kind: 'speech', speaker: 'C000149', text: 'びっくりしたっす、ミカド様。' },
   ] };
+  const followUp = { scene, input: parseInput('もっと'), blocks: [
+    { kind: 'speech', speaker: 'C000149', text: 'ミカド様、今の言葉、もう一度聞かせてほしいっす。' },
+  ] };
+  const changedTopic = { scene, input: parseInput('お茶にしよう'), blocks: [
+    { kind: 'speech', speaker: 'C000149', text: 'ミカド様、温かいほうでいいっすか？' },
+  ] };
   const config = { cast: roster, model: 'deepseek-ai/DeepSeek-V4.1-Flash', apiKey: 'test-only' };
   const current = { scene, protagonist: 'ミカド' };
   await generateReply(current, [], previous.input, config);
   await generateReply(current, [previous], parseInput('もっと'), config);
-  await generateReply({ ...current, scene: { ...scene, place: '食堂' } }, [previous], parseInput('もっと'), config);
-  for (const prompt of prompts.slice(0, 2)) {
+  await generateReply(current, [previous, followUp], parseInput('そのまま'), config);
+  await generateReply(current, [previous, changedTopic], parseInput('もっと'), config);
+  await generateReply({ ...current, awaitingReply: true }, [previous, followUp], parseInput('もっと'), config);
+  await generateReply({ ...current, scene: { ...scene, place: '食堂' } }, [previous, followUp], parseInput('もっと'), config);
+  for (const prompt of prompts.slice(0, 3)) {
     assert.match(prompt, /反応は一段ずつ変化させます/u);
     assert.match(prompt, /一人称：私/u);
     assert.match(prompt, /不意打ちからねだる/u);
   }
-  assert.doesNotMatch(prompts[2], /反応は一段ずつ変化させます/u);
-  assert.doesNotMatch(prompts[2], /不意打ちからねだる/u);
-  assert.equal(fetch.mock.callCount(), 3);
+  for (const prompt of prompts.slice(3)) {
+    assert.doesNotMatch(prompt, /反応は一段ずつ変化させます/u);
+    assert.doesNotMatch(prompt, /不意打ちからねだる/u);
+  }
+  assert.equal(fetch.mock.callCount(), 6);
 });
