@@ -1,0 +1,74 @@
+import { cast, characterCues, DEFAULT_COMPANION } from './characters.js';
+
+const normalize = value => typeof value === 'string' ? value.normalize('NFKC').trim().toLowerCase() : '';
+const speechKinds = new Set(['speech', 'dialogue', '台詞', 'セリフ']);
+const narrationKinds = new Set(['narration', 'narrative', '地の文', '描写']);
+
+export class ReplyFormatError extends Error {}
+
+export function resolveSpeaker(value, participants, roster) {
+  const label = normalize(value);
+  if (!label) return undefined;
+  const exactId = participants.find(id => normalize(id) === label);
+  const names = participants.filter(id => normalize(roster[id].name) === label);
+  return exactId ?? (names.length === 1 ? names[0] : undefined);
+}
+
+function readBlock(block, present, roster, index) {
+  const content = block?.text ?? block?.content;
+  const text = typeof content === 'string' ? content.trim() : '';
+  const position = `返信の${index + 1}ブロック目`;
+  if (!text || text.length > 1200) throw new ReplyFormatError(`${position}に有効な text がありません。`);
+  const kindValue = block.kind ?? block.type;
+  const kind = normalize(kindValue);
+  if (narrationKinds.has(kind)) return { kind: 'narration', text };
+
+  const prefix = text.match(/^([^:：\n「]{1,60})[:：]\s*([\s\S]+)$|^\*\*([^*\n]{1,60})\*\*\s*([\s\S]+)$|^([^「\n]{1,60})「([^「」]+)」$/u);
+  const named = prefix && resolveSpeaker(prefix[1] ?? prefix[3] ?? prefix[5], Object.keys(roster), roster);
+  const label = block.speaker ?? block.name;
+  const hasLabel = label != null && (typeof label !== 'string' || normalize(label) !== '');
+  if (!speechKinds.has(kind) && !(kindValue == null && (hasLabel || named))) {
+    throw new ReplyFormatError(`${position}の kind は speech または narration にしてください。`);
+  }
+  const speaker = hasLabel ? resolveSpeaker(label, present, roster)
+    : named ? (present.includes(named) ? named : undefined) : present.length === 1 ? present[0] : undefined;
+  if (!speaker || (named && named !== speaker)) {
+    throw new ReplyFormatError(`${position}の話者を確認できません。台詞の speaker は発言時にその場にいる人物の ID を指定してください。`);
+  }
+  return { kind: 'speech', speaker, text: named ? (prefix[2] ?? prefix[4] ?? prefix[6]).trim() : text };
+}
+
+export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster = cast, maxBlocks = 8,
+  { partial = false, visitors = [], scene } = {}) {
+  if (!Array.isArray(reply?.blocks) || !reply.blocks.length || (!partial && reply.blocks.length > maxBlocks)) {
+    throw new ReplyFormatError(`返信の blocks を1〜${maxBlocks}件にしてください。`);
+  }
+  const present = [...participants];
+  const visitorCast = Object.fromEntries(visitors.map(id => [id, roster[id]]));
+  const blocks = [];
+  let failure;
+  let joined = false;
+  for (const [index, item] of reply.blocks.slice(0, maxBlocks).entries()) {
+    let block;
+    try {
+      block = readBlock(item, present, roster, index);
+    } catch (error) {
+      if (!partial || !(error instanceof ReplyFormatError)) throw error;
+      failure ??= error;
+      continue;
+    }
+    if (block.kind === 'narration' && visitors.length && !joined) {
+      const arrivals = new Set([...characterCues(scene, [block], visitorCast, { allowSpeaking: false })]
+        .filter(cue => cue.action === 'enter').map(cue => cue.id));
+      if (arrivals.size === 1) {
+        const [id] = arrivals;
+        block.arrival = id;
+        present.push(id);
+        joined = true;
+      }
+    }
+    blocks.push(block);
+  }
+  if (failure && !blocks.some(block => block.kind === 'speech')) throw failure;
+  return blocks;
+}

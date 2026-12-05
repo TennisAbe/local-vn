@@ -87,16 +87,18 @@ function* addressedCharacters(text, names) {
   }
 }
 
-export function* characterCues(scene, input, roster = cast) {
+export function* characterCues(scene, input, roster = cast, { allowSpeaking = true } = {}) {
   const location = scene?.place ? '|' + RegExp.escape(scene.place.normalize('NFKC')) : '';
   const approach = `(?:(?:ここ|そこ|その場|部屋|室内|書庫|廊下|入口|戸口${location})(?:に|へ|から)|(?:扉|ドア)を開けて)*`;
-  const cue = '(?:現れ(?:た|る)|姿を(?:現した|見せた|現す|見せる)|入って(?:きた|来た|くる|来る)|入室(?:した|する)|やって(?:きた|来た|くる|来る)|来(?:た|る)|登場(?:した|する)|口を開(?:いた|く)|話しかけ(?:た|る|てきた|てくる))';
+  const carrying = '(?:[^。.!?、,\\n]{1,24}を(?:手に|持って|抱えて|携えて)\\s*)?';
+  const speaking = allowSpeaking ? '|口を開(?:いた|く)|話しかけ(?:た|る|てきた|てくる)' : '';
+  const cue = '(?:現れ(?:た|る)|姿を(?:現した|見せた|現す|見せる)|入って(?:きた|来た|くる|来る)|入室(?:した|する)|やって(?:きた|来た|くる|来る)|来(?:た|る)|登場(?:した|する)' + speaking + ')';
   const end = '(?=$|[、。.!\\s]|ので|から|けれど)';
   const names = Object.entries(roster).filter(([id]) => id !== PROTAGONIST).map(([id, character]) => {
     const name = character.name.normalize('NFKC');
     const subject = RegExp.escape(name) + '(?:が|は|も)\\s*';
     const leave = '(?:(?:その場|部屋|食堂|書庫' + location + ')(?:を|から))?(?:出(?:た|る|ていった|て行った)|(?:立ち)?去(?:った|る)|退室(?:した|する))';
-    return { id, name, entrance: new RegExp(subject + approach + cue + end, 'g'), departure: new RegExp(subject + leave + end, 'g') };
+    return { id, name, entrance: new RegExp(subject + carrying + approach + cue + end, 'g'), departure: new RegExp(subject + leave + end, 'g') };
   }).sort((left, right) => right.name.length - left.name.length);
   for (const { kind, text } of input) {
     const line = text.normalize('NFKC');

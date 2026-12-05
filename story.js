@@ -1,7 +1,10 @@
 import { cast, characterProfile, characterPrompt, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
 import { parseDeepInfraAnswer, readDeepInfraUsage, requestDeepInfra } from './deepinfra.js';
 import { selectDialogueExamples } from './dialogue-examples.js';
+import { ReplyFormatError, resolveSpeaker, validateBlocks } from './reply-blocks.js';
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
+
+export { validateBlocks } from './reply-blocks.js';
 
 export const opening = {
   place: '古書庫',
@@ -33,28 +36,6 @@ export function parseInput(raw) {
   return segments;
 }
 
-function resolveSpeaker(value, participants, roster) {
-  if (value == null) return participants.length === 1 ? participants[0] : undefined;
-  return participants.find(id => id === value || roster[id].name === value);
-}
-
-export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster = cast, maxBlocks = 8) {
-  if (!Array.isArray(reply?.blocks) || reply.blocks.length < 1 || reply.blocks.length > maxBlocks) {
-    throw new Error('返信に有効な発言ブロックがありません。');
-  }
-  return reply.blocks.map(block => {
-    if (typeof block?.text !== 'string' || !block.text.trim() || block.text.length > 1200) {
-      throw new Error('返信の本文が不正です。');
-    }
-    if (block.kind === 'narration') return { kind: 'narration', text: block.text.trim() };
-    if (block.kind === 'speech') {
-      const speaker = resolveSpeaker(block.speaker, participants, roster);
-      if (speaker) return { kind: 'speech', speaker, text: block.text.trim() };
-    }
-    throw new Error('返信に未対応の話者または発言形式があります。');
-  });
-}
-
 function normalizeText(text) {
   return text.normalize('NFKC').replace(/[\s\p{P}]+/gu, '');
 }
@@ -79,6 +60,8 @@ export async function generateReply(session, turns, input, config) {
   const history = recent.flatMap(turn => {
     const blocks = turn.blocks.filter(block => {
       const key = blockKey(block);
+      if (block.kind === 'speech' && block.speaker && !participants.includes(block.speaker)) return false;
+      if (block.kind === 'narration' && turn.scene?.place && turn.scene.place !== scene.place) return false;
       const check = checks.get(block.speaker ?? turn.scene?.companion ?? speaker);
       if (seen.has(key) || protagonistText.has(normalizeText(block.text)) || (block.kind === 'speech' && check?.(block.text))) return false;
       seen.add(key);
@@ -96,6 +79,8 @@ export async function generateReply(session, turns, input, config) {
   const exampleSpeaker = speaker ?? visitors[0];
   const example = { ...(hasNarration ? { event: '出来事の描写' } : {}), blocks: [exampleSpeaker
     ? { kind: 'speech', speaker: exampleSpeaker, text: '台詞' } : { kind: 'narration', text: '地の文' }] };
+  const actorList = participants.map(id => `${id}（${roster[id].name}）`).join('、') || 'なし';
+  const entranceRule = visitors.length ? `新しい話者を加える場合のみ、${visitors.join('、')} のいずれかの ID で entrance を付けてください。` : 'entrance は省略してください。';
   const references = new Map();
   const profiles = participants.map(id => {
     const character = roster[id];
@@ -107,7 +92,10 @@ export async function generateReply(session, turns, input, config) {
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene }),
+    ...((session.awaitingReply || (turns.at(-1)?.scene?.place && turns.at(-1).scene.place !== scene.place))
+      ? [`場面は「${scene.place}」へ移動済みです。過去の会話は経緯として参照し、前の場所やその場にいない人物に戻さないでください。`] : []),
     'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
+    '現在発言できる話者の ID: ' + actorList,
     ...(speaker ? ['主な会話相手は「' + roster[speaker].name + '」です。その場にいる他の人物も、自然なら会話に加わってください。毎回全員に発言させる必要はありません。', ...profiles]
       : ['いま場面に会話相手はいません。']),
     ...(config.addressed ? [`今回「${roster[config.addressed].name}」が直接呼ばれました。本人の返事を必ず含め、ほかの人物に代わりに答えさせないでください。`] : []),
@@ -158,16 +146,22 @@ export async function generateReply(session, turns, input, config) {
         const id = resolveSpeaker(reply.entrance.speaker, visitors, roster);
         const text = typeof reply.entrance.text === 'string' ? reply.entrance.text.trim() : '';
         if (!id || reply.entrance.speaker == null || !text.includes(roster[id].name) || text.length > 360) {
-          throw new Error('登場する人物や登場描写が不正です。');
+          if (!attempt) throw new ReplyFormatError('entrance は候補の speaker と、人物名を含む text を指定してください。');
+        } else {
+          arrival = { kind: 'narration', arrival: id, text };
         }
-        arrival = { kind: 'narration', arrival: id, text };
       }
       requested = validateBlocks(reply, arrival ? [...participants, arrival.arrival] : participants, roster,
-        8 - Number(hasNarration) - Number(Boolean(arrival)));
+        8 - Number(hasNarration) - Number(Boolean(arrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene });
     } catch (error) {
-      failure = error.message;
+      if (error instanceof ReplyFormatError) {
+        failure = '話者や発言形式を確認できる返信を作れませんでした。入力は残っています。';
+        instructions.push(`${error.message} 現在の話者は ${actorList} です。${entranceRule} 次の形式で今回の会話だけを書き直してください。${JSON.stringify(example)}`);
+      } else {
+        failure = error.message;
+        instructions.push('前回の最終回答を読み取れませんでした。前の文章を続けず、必要な項目を含んだ短めの完全な JSON を最初から書いてください。');
+      }
       if (choice?.finish_reason === 'length') maxTokens = thinking ? 4608 : 1800;
-      instructions.push('前回の最終回答を読み取れませんでした。前の文章を続けず、必要な項目を含んだ短めの完全な JSON を最初から書いてください。');
       continue;
     }
     let event;
@@ -193,6 +187,11 @@ export async function generateReply(session, turns, input, config) {
         && (block.kind !== 'speech' || !references.get(block.speaker)?.has(text));
     });
     const speeches = blocks.filter(block => block.kind === 'speech');
+    if (!arrival && !blocks.some(block => block.arrival) && speeches.some(block => !participants.includes(block.speaker))) {
+      failure = '新しい登場描写を確認できませんでした。';
+      instructions.push(failure + ' 話者を増やす場合は、先に新しい人物が到着する場面を書いてください。');
+      continue;
+    }
     const conflict = speeches.map(({ speaker, text }) => ({ speaker, reason: checks.get(speaker)?.(text) })).find(({ reason }) => reason);
     if (conflict) {
       failure = `${roster[conflict.speaker].name}の台詞がキャラ設定と一致しなかったため、保存しませんでした。${conflict.reason}`;

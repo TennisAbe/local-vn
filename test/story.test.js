@@ -302,6 +302,50 @@ test('呼びかけた相手と同席者が個別の話者として返答し、�
   assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: 'C000147', text: 'おはよう' }] }, scene.participants, groupCast));
 });
 
+test('移動後に表記を正規化し、地の文に現れた候補をその時点から話者として扱う', async t => {
+  const scene = { ...opening, place: '食堂', companion: 'C000129', participants: ['shuka', 'C000129'] };
+  const prior = [{ scene: { ...opening, participants: ['shuka', 'C000129'] }, input: parseInput('出ようか？'), blocks: [
+    { kind: 'narration', text: '古い本棚の前で二人は立ち止まる。' },
+    { kind: 'speech', speaker: 'shuka', text: '若様、支度は整ったぞ。' },
+  ] }];
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /場面は「食堂」へ移動済み/);
+    assert.doesNotMatch(messages[2].content, /古い本棚/);
+    assert.match(messages[2].content, /支度は整った/);
+    return completion({ blocks: [
+      { type: 'dialogue', name: ' ｃ０００１２９ ', content: 'アタシ、今日は窓際がいいな。' },
+      { kind: '地の文', text: 'パラムが熱い鍋を抱えて食堂へ入ってきた。' },
+      { kind: '台詞', text: 'パラム：ミカドさん、今日は温かいスープよ。' },
+      { text: 'シュカ「若様、取り分けておくぞ。」' },
+    ] });
+  });
+  const result = await generateReply({ ...storySession, scene, awaitingReply: true }, prior, parseInput('何にしよう？'),
+    { ...deepInfraConfig, cast: groupCast });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(result.blocks.map(block => block.speaker ?? block.arrival), ['C000129', 'C000147', 'C000147', 'shuka']);
+  assert.equal(result.blocks[2].text, 'ミカドさん、今日は温かいスープよ。');
+  assert.equal(result.blocks[3].text, '若様、取り分けておくぞ。');
+});
+
+test('再試行でも曖昧な話者や無断の登場が残ると、確認できた台詞だけを使う', async t => {
+  const scene = { ...opening, place: '食堂', companion: 'C000129', participants: ['shuka', 'C000129'] };
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    if (++calls === 2) assert.match(messages[0].content, /返信の1ブロック目の話者.*現在の話者は shuka（シュカ）、C000129（ホムラ）/);
+    return completion({ blocks: [
+      { kind: 'speech', text: '誰の台詞か分かりません。' },
+      { kind: 'speech', speaker: 'C000147', text: '登場を飛ばした台詞です。' },
+      { kind: 'speech', speaker: 'C000129', text: 'ミカド、この席が空いてるぞ。' },
+    ] });
+  });
+  const result = await generateReply({ ...storySession, scene }, [], parseInput('ホムラ、どこに座る？'),
+    { ...deepInfraConfig, cast: groupCast, addressed: 'C000129' });
+  assert.equal(calls, 2);
+  assert.deepEqual(result.blocks, [{ kind: 'speech', speaker: 'C000129', text: 'ミカド、この席が空いてるぞ。' }]);
+});
+
 test('提案が変わったときは履歴の重複を減らし、同じ台詞なら作り直す', async t => {
   const newSpeech = { kind: 'speech', text: 'コーヒーか。若様、わらわが淹れよう。' };
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
