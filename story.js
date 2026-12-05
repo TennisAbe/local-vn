@@ -3,6 +3,7 @@ import { parseDeepInfraAnswer, readDeepInfraUsage, requestDeepInfra } from './de
 import { selectDialogueExamples } from './dialogue-examples.js';
 import { ReplyFormatError, resolveSpeaker, validateBlocks } from './reply-blocks.js';
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
+import { recallStory, recentTurnCount } from './story-memory.js';
 
 export { validateBlocks } from './reply-blocks.js';
 
@@ -67,13 +68,12 @@ export async function generateReply(session, turns, input, config) {
   const speakAsMikado = config.speakAsMikado === true;
   const visitors = sceneVisitors(scene, turns, input, roster, config.departed);
   const checks = new Map([...participants, ...visitors].map(id => [id, dialogueCheck(roster[id], protagonist)]));
-  const recent = turns.slice(-3).filter(turn => {
-    const actors = turn.scene?.participants ?? [turn.scene?.companion ?? DEFAULT_COMPANION];
-    return actors.some(id => participants.includes(id));
-  });
+  const recent = turns.slice(-recentTurnCount);
   const protagonistText = new Set([...recent.flatMap(turn => turn.input), ...input].map(block => normalizeText(block.text)));
   const seen = new Set((session.intro ?? []).map(blockKey));
-  const history = recent.flatMap(turn => {
+  const history = recent.flatMap((turn, offset) => {
+    const actors = turn.scene?.participants ?? [turn.scene?.companion ?? DEFAULT_COMPANION];
+    if (!actors.some(id => participants.includes(id))) return [];
     const blocks = turn.blocks.filter(block => {
       const key = blockKey(block);
       if (block.playerAction || block.playerInput) return false;
@@ -86,11 +86,27 @@ export async function generateReply(session, turns, input, config) {
       return true;
     }).map(({ kind, text, speaker: actor }) => ({ kind, text, ...(kind === 'speech' && actor && { speaker: actor }) }));
     if (!blocks.length) return [];
-    return [
-      { role: 'user', content: JSON.stringify(turn.input) },
-      { role: 'assistant', content: JSON.stringify({ blocks }) },
-    ];
+    return [{
+      index: turns.length - recent.length + offset,
+      messages: [
+        { role: 'user', content: JSON.stringify(turn.input) },
+        { role: 'assistant', content: JSON.stringify({ blocks }) },
+      ],
+    }];
   });
+  let historyBudget = 4400;
+  const messagesFromHistory = [];
+  const omittedRecent = new Set();
+  for (const { index, messages } of history.reverse()) {
+    const length = messages[0].content.length + messages[1].content.length;
+    if (length > historyBudget) {
+      omittedRecent.add(index);
+      continue;
+    }
+    messagesFromHistory.unshift(...messages);
+    historyBudget -= length;
+  }
+  const recalled = recallStory({ ...session, scene }, turns, input, roster, checks, omittedRecent);
   const protagonistCharacter = Object.values(roster).find(person => person.name === protagonist);
   const protagonistContext = protagonistCharacter ? characterPrompt(protagonistCharacter).slice(0, 340) : '';
   const mikadoCheck = speakAsMikado && protagonistCharacter ? dialogueCheck(protagonistCharacter, protagonist) : null;
@@ -118,6 +134,11 @@ export async function generateReply(session, turns, input, config) {
     ...(!turns.length && session.intro?.[0]?.place ? ['プロローグ（すでに起きた出来事。前日の描写を繰り返さない）:\n'
       + session.intro.map(block => block.name ? `${block.name}「${block.text}」` : block.text).join('\n')] : []),
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene }),
+    ...(session.memoryNote ? ['この物語についてプレイヤーが記録した設定・出来事（物語の資料）: ' + JSON.stringify(session.memoryNote)] : []),
+    ...(recalled.length ? [
+      '同じ物語の確定済み履歴からの抜粋です。以前の場所で起きたこと、約束、持ち物などを必要に応じて参照します。発言された提案・予想・噂は発言として扱い、起きた出来事と混同しないでください。矛盾した場合は新しい出来事と今回の入力を優先してください。過去に同席していたことだけで、その人物が今もいるとは判断しません。以前の台詞や出来事は再演しないでください。',
+      JSON.stringify(recalled),
+    ] : []),
     ...((session.awaitingReply || (turns.at(-1)?.scene?.place && turns.at(-1).scene.place !== scene.place))
       ? [`場面は「${scene.place}」へ移動済みです。過去の会話は経緯として参照し、前の場所やその場にいない人物に戻さないでください。`] : []),
     'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
@@ -156,7 +177,7 @@ export async function generateReply(session, turns, input, config) {
       apiKey: config.apiKey,
       model: config.model,
       thinking,
-      messages: [{ role: 'system', content: instructions.join('\n') }, ...history.slice(-4), latest],
+      messages: [{ role: 'system', content: instructions.join('\n') }, ...messagesFromHistory, latest],
       maxTokens,
       signal,
     });

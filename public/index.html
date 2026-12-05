@@ -78,6 +78,15 @@
 
   <dialog id="history" class="drawer" aria-labelledby="history-title">
     <div class="dialog-heading"><h2 id="history-title">会話履歴</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+    <details id="memory-panel">
+      <summary>物語の記憶メモ</summary>
+      <form id="memory-form">
+        <label for="memory-note">次の会話でも覚えてほしい設定や出来事</label>
+        <textarea id="memory-note" rows="4" maxlength="1200" placeholder="例　ワイズと明朝、古書庫で会う約束をした。"></textarea>
+        <div class="dialog-actions"><button id="save-memory" type="submit">メモを保存</button></div>
+        <p id="memory-status" class="settings-status" role="status"></p>
+      </form>
+    </details>
     <div id="history-content"></div>
   </dialog>
 

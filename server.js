@@ -10,6 +10,7 @@ import { dialogueExamplesFor } from './dialogue-examples.js';
 import intro from './intro.json' with { type: 'json' };
 import { locationFor, locations, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
 import { generateReply, opening, parseInput } from './story.js';
+import { memoryNoteLimit } from './story-memory.js';
 import { createWorldAssets, newCharacterNames } from './world-assets.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -319,7 +320,7 @@ const server = createServer(async (req, res) => {
         return json(res, 201, { ...session, revision: 0 });
       }
     }
-    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|cursor|location))?$/);
+    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|cursor|location|memory))?$/);
     if (!match) throw new RequestError(404, '指定されたページが見つかりません。');
     const [, id, action] = match;
     const row = get.get(id);
@@ -334,6 +335,14 @@ const server = createServer(async (req, res) => {
     const { turns } = session;
     const previous = turns.at(-1);
 
+    if (action === 'memory') {
+      if (typeof data.note !== 'string' || data.note.length > memoryNoteLimit) {
+        throw new RequestError(400, `記憶メモは${memoryNoteLimit}文字以内で入力してください。`);
+      }
+      const saved = store(session, { ...session, memoryNote: data.note.trim() });
+      pending.delete(id);
+      return sendSession(res, 200, saved);
+    }
     if (action === 'cursor') {
       const count = readingBlocks(session).length;
       if (!Number.isInteger(data.cursor) || data.cursor < 0 || data.cursor >= count) {

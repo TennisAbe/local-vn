@@ -186,6 +186,7 @@ function controls() {
   select('characters-button').disabled = busy || !Object.keys(cast).length;
   select('accept').disabled = busy;
   select('location-button').disabled = busy;
+  select('save-memory').disabled = busy || !active;
 }
 
 function render(changedLine = true) {
@@ -404,6 +405,8 @@ locationForm.addEventListener('submit', event => {
 });
 
 select('history-button').addEventListener('click', () => {
+  select('memory-note').value = session.memoryNote ?? '';
+  select('memory-status').textContent = '';
   const entries = session.turns.map((turn, index) => {
     const entry = element('section', '', 'history-entry');
     entry.append(element('h3', `ターン ${index + 1} · ${turn.model}`));
@@ -420,6 +423,21 @@ select('history-button').addEventListener('click', () => {
   }
   select('history-content').replaceChildren(...(entries.length ? entries : [element('p', 'まだ会話がありません。')]));
   select('history').showModal();
+});
+
+select('memory-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const input = select('memory-note');
+  const status = select('memory-status');
+  let stored = false;
+  await perform(async (active, post) => {
+    const saved = await post('memory', { note: input.value });
+    if (session !== active) return;
+    showSession(saved);
+    input.value = saved.memoryNote;
+    stored = true;
+  }, { status, message: '記憶メモを保存中…' });
+  if (stored) status.textContent = '記憶メモを保存しました。';
 });
 
 select('create-button').addEventListener('click', () => {
