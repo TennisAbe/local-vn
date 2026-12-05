@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import sharp from 'sharp';
 import { cast } from '../characters.js';
 import { requestImage } from '../deepinfra.js';
+import { normalizePortrait } from '../portrait-image.js';
 import { prepareScene } from '../scenes.js';
 import { generateReply, opening, parseInput } from '../story.js';
 import { createWorldAssets, newCharacterNames } from '../world-assets.js';
@@ -52,6 +54,53 @@ test('画像生成の422では、入力値を出さずに検証項目を案内�
   await assert.rejects(requestImage({ apiKey: 'test-only', prompt: 'test prompt' }), {
     message: 'DeepInfra の画像生成に失敗しました（HTTP 422）。 検証項目 size',
   });
+});
+
+test('立ち絵の背景を透過し、登録済みキャラと同じ画像枠で頭の余白と足元をそろえる', async () => {
+  const width = 128;
+  const height = 128;
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const foreground = y >= 11 && y < 117 && x >= 45 && x < 83;
+      const offset = (y * width + x) * 3;
+      pixels[offset] = foreground ? 180 : 0;
+      pixels[offset + 1] = foreground ? 40 : 255;
+      pixels[offset + 2] = foreground ? 35 : 0;
+    }
+  }
+  const input = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+  const output = await normalizePortrait(input);
+  const { data, info } = await sharp(output).raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, 640);
+  assert.equal(info.height, 1138);
+  assert.equal(info.channels, 4);
+  const alpha = (x, y) => data[(y * info.width + x) * 4 + 3];
+  assert.equal(alpha(320, 55), 0);
+  assert.equal(alpha(320, 56), 255);
+  assert.equal(alpha(15, 530), 0);
+  assert.equal(alpha(320, 1137), 255);
+  const opaque = await sharp({ create: { width, height, channels: 3, background: 'white' } }).png().toBuffer();
+  await assert.rejects(normalizePortrait(opaque), /背景を分離/u);
+});
+
+test('背景生成を待たずに場所を返し、完了後は同じ画像を再利用する', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const { promise, resolve } = Promise.withResolvers();
+  const fetch = t.mock.method(globalThis, 'fetch', () => promise);
+  const world = createWorldAssets(db, 'test-only');
+  const place = await world.ensure('place', 'テストの中庭', { deferImage: true });
+  assert.equal(place.imageStatus, 'pending');
+  assert.equal(place.image, undefined);
+  assert.equal(world.list('place')[0].imageStatus, 'pending');
+  resolve(Response.json({
+    data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR+sAAAAASUVORK5CYII=' }],
+  }));
+  const ready = await world.ensure('place', 'テストの中庭');
+  assert.equal(ready.image, '/generated/' + place.id);
+  assert.equal(ready.imageStatus, undefined);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test('ミカドは入力を整え、相手のあとに一度だけ自動で話す', async t => {

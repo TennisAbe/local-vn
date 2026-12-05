@@ -45,6 +45,7 @@
           <strong id="place"></strong>
           <span aria-hidden="true">›</span>
         </button>
+        <span id="background-loading" class="asset-loading" role="status" hidden><span class="asset-spinner" aria-hidden="true"></span>背景を生成中</span>
         <div class="cast-row" id="cast-row"></div>
       </div>
       <div class="story-dock">
@@ -134,7 +135,12 @@
         <dl id="dialogue-examples-list"></dl>
       </details>
       <p id="character-status" class="settings-status" role="status"></p>
-      <div class="dialog-actions"><button type="submit" class="primary" disabled>保存</button></div>
+      <p id="profile-image-error" class="settings-status" role="status" hidden>立ち絵を生成できませんでした。もう一度試せます。</p>
+      <div class="dialog-actions">
+        <span id="profile-image-loading" class="asset-loading" role="status" hidden><span class="asset-spinner" aria-hidden="true"></span>立ち絵を生成中</span>
+        <button id="regenerate-portrait" type="button" hidden>立ち絵を再生成</button>
+        <button type="submit" class="primary" disabled>保存</button>
+      </div>
     </form>
   </dialog>
 

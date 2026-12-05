@@ -19,13 +19,33 @@ let listScroll = 0;
 let navigation = 0;
 let profileRequest = 0;
 let modelProviders = [];
+let worldVersion = 0;
+let imagePoll;
 
 function updateWorld(world) {
   if (!world) return;
+  const version = ++worldVersion;
+  clearTimeout(imagePoll);
   cast = world.cast;
   locations = world.locations;
   imageGenerationConfigured = world.imageGenerationConfigured;
   select('location-list').replaceChildren(...locations.map(({ name }) => new Option(name, name)));
+  if ([...Object.values(cast), ...locations].some(asset => asset.imageStatus === 'pending')) {
+    imagePoll = setTimeout(() => pollImages(version), 700);
+  }
+}
+
+async function pollImages(version) {
+  if (version !== worldVersion) return;
+  try {
+    const world = await request('/api/world');
+    if (version !== worldVersion) return;
+    updateWorld(world);
+    if (session) renderSceneArtwork();
+    if (select('characters-dialog').open) renderProfilePortrait();
+  } catch {
+    if (version === worldVersion) imagePoll = setTimeout(() => pollImages(version), 1500);
+  }
 }
 
 function showSession(next) {
@@ -69,6 +89,7 @@ function speakerName(id) {
 function portrait(image, character) {
   image.alt = character?.name ?? '';
   image.toggleAttribute('data-generated', character?.generated === true);
+  image.toggleAttribute('data-transparent', character?.transparentPortrait === true);
   const path = character?.portrait;
   if (image.getAttribute('src') === (path ?? null)) return;
   image.hidden = true;
@@ -110,13 +131,20 @@ function renderPortraits(items, speaker, introStart) {
       const image = element('img', '', 'cast-portrait');
       image.hidden = true;
       watchPortrait(image, updatePortraitStatus);
-      slot.append(image);
+      const loading = element('span', '立ち絵を生成中', 'asset-loading');
+      loading.setAttribute('role', 'status');
+      const icon = element('span', '', 'asset-spinner');
+      icon.setAttribute('aria-hidden', 'true');
+      loading.prepend(icon);
+      slot.append(image, loading);
       portrait(image, id === 'protagonist' ? actor : cast[id]);
       return slot;
     }));
   }
   for (const slot of row.children) {
+    const character = slot.dataset.character === 'protagonist' ? actor : cast[slot.dataset.character];
     slot.dataset.speaking = String(slot.dataset.character === speaker);
+    slot.lastElementChild.hidden = character?.imageStatus !== 'pending';
   }
   row.dataset.count = visible.length;
   row.classList.toggle('has-speaker', Boolean(speaker));
@@ -128,8 +156,9 @@ function updatePortraitStatus() {
   const missing = session ? [...select('cast-row').querySelectorAll('img')]
     .filter(image => image.alt && (!image.hasAttribute('src') || image.dataset.failed)) : [];
   const generated = missing.filter(image => image.hasAttribute('data-generated'));
-  if (generated.length && imageGenerationConfigured) {
-    messages.push(`${generated.map(image => image.alt).join('・')}の立ち絵を表示できません。もう一度登場させると生成を試せます。`);
+  const unavailable = generated.filter(image => cast[image.parentElement.dataset.character]?.imageStatus !== 'pending');
+  if (unavailable.length && imageGenerationConfigured) {
+    messages.push(`${unavailable.map(image => image.alt).join('・')}の立ち絵を表示できません。キャラ設定から再生成できます。`);
   }
   const needsImport = !Object.values(cast).some(character => character.portrait && !character.generated);
   select('portrait-help').hidden = !needsImport && missing.length === generated.length;
@@ -140,7 +169,9 @@ function updatePortraitStatus() {
   }
   const place = locations.find(location => location.name === select('place').textContent);
   const missingBackground = session && place?.generated && !place.image;
-  if (missingBackground && imageGenerationConfigured) messages.push('背景を表示できません。同じ場所を選び直すと生成を試せます。');
+  if (missingBackground && imageGenerationConfigured && place.imageStatus !== 'pending') {
+    messages.push('背景を表示できません。同じ場所を選び直すと生成を試せます。');
+  }
   if ((generated.length || missingBackground) && !imageGenerationConfigured) {
     messages.push('新しい画像を生成するには .env.local に DEEPINFRA_API_KEY を設定してください。');
   }
@@ -203,20 +234,25 @@ function controls() {
   select('save-memory').disabled = busy || !active;
 }
 
-function render(changedLine = true) {
-  const items = blocks();
+function renderSceneArtwork(items = blocks()) {
   const introStart = !session.turns.length && !session.awaitingReply
     ? items.slice(0, session.cursor + 1).findLastIndex(block => block.place) : -1;
   const place = items[introStart]?.place ?? session.scene.place;
-  select('novel-title').textContent = session.title;
   select('place').textContent = place;
   select('stage').style.setProperty('--place-image', backgroundFor(place));
-
   const block = items[session.cursor];
+  select('background-loading').hidden = locations.find(location => location.name === place)?.imageStatus !== 'pending';
+  renderPortraits(items, block?.kind === 'speech' ? block.speaker : null, introStart < 0 ? undefined : introStart);
+}
+
+function render(changedLine = true) {
+  const items = blocks();
+  const block = items[session.cursor];
+  select('novel-title').textContent = session.title;
   const speaker = block?.kind === 'speech' ? speakerName(block.speaker) || block.name : '';
   select('speaker').textContent = speaker || '';
   select('speaker').hidden = !speaker;
-  renderPortraits(items, block?.kind === 'speech' ? block.speaker : null, introStart < 0 ? undefined : introStart);
+  renderSceneArtwork(items);
   select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
   if (changedLine) select('reading').scrollTop = 0;
   select('page').textContent = items.length ? `${session.cursor + 1} / ${items.length}` : '';
@@ -588,6 +624,17 @@ modelsForm.addEventListener('submit', async event => {
   }
 });
 
+function renderProfilePortrait() {
+  const character = cast[characterPicker.value];
+  const pending = character?.imageStatus === 'pending';
+  portrait(select('profile-portrait'), character);
+  const button = select('regenerate-portrait');
+  button.hidden = !character?.generated;
+  button.disabled = pending || !imageGenerationConfigured;
+  select('profile-image-loading').hidden = !pending;
+  select('profile-image-error').hidden = character?.imageStatus !== 'failed';
+}
+
 async function loadCharacter() {
   const ticket = ++profileRequest;
   const id = characterPicker.value;
@@ -598,7 +645,7 @@ async function loadCharacter() {
   examples.hidden = true;
   examples.open = false;
   fields.disabled = submit.disabled = true;
-  portrait(select('profile-portrait'), cast[id]);
+  renderProfilePortrait();
   status.textContent = '設定を読み込み中…';
   try {
     const { profile, dialogueExamples } = await request('/api/characters/' + encodeURIComponent(id));
@@ -622,6 +669,18 @@ select('characters-button').addEventListener('click', () => {
   loadCharacter();
 });
 characterPicker.addEventListener('change', loadCharacter);
+select('regenerate-portrait').addEventListener('click', async () => {
+  const id = characterPicker.value;
+  select('regenerate-portrait').disabled = true;
+  try {
+    updateWorld(await request('/api/characters/' + encodeURIComponent(id) + '/portrait', {}));
+    if (session) renderSceneArtwork();
+  } catch (error) {
+    if (characterPicker.value === id) select('character-status').textContent = error.message;
+  } finally {
+    if (select('characters-dialog').open) renderProfilePortrait();
+  }
+});
 charactersForm.addEventListener('submit', async event => {
   event.preventDefault();
   const submit = charactersForm.querySelector('[type="submit"]');

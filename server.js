@@ -188,7 +188,7 @@ function json(res, status, data) {
 }
 
 async function placeAsset(place, detail) {
-  return locationFor(place) ?? await assets.ensure('place', place, { detail });
+  return locationFor(place) ?? await assets.ensure('place', place, { detail, deferImage: true });
 }
 
 async function makeTurn(session, history, raw, sceneBefore) {
@@ -204,7 +204,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
   const detail = input.filter(block => block.kind === 'narration').map(block => block.text).join(' ').slice(0, 450);
   const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), cast, session.protagonist);
   const characters = await Promise.all(newPeople.map(name => assets.ensure('character', name, {
-    chat, place: tentative.scene.place, protagonist: session.protagonist, detail,
+    chat, place: tentative.scene.place, protagonist: session.protagonist, detail, deferImage: true,
   })));
   for (const character of characters) {
     sourceCast[character.id] = character;
@@ -281,8 +281,9 @@ async function characterSettings(req, res, id) {
     throw new RequestError(405, 'この操作は利用できません。');
   }
   const character = cast[id];
+  const portrait = character.generated ? assets.get(id)?.portrait : character.portrait;
   return json(res, 200, {
-    id, name: character.name, portrait: character.portrait, profile: characterProfile(character),
+    id, name: character.name, portrait, profile: characterProfile(character),
     dialogueExamples: dialogueExamplesFor(id).map(([scene, , text]) => ({ scene, text })),
   });
 }
@@ -299,8 +300,10 @@ const portraitFiles = new Map(Object.values(cast).filter(character => character.
 const publicLocations = locations.map(({ name, image, owner }) => ({ name, image, privateRoom: Boolean(owner) }));
 
 function worldCatalogue() {
-  const roster = Object.fromEntries(Object.entries(cast).map(([id, { name, portrait, world, generated }]) =>
-    [id, { name, portrait, world, generated }]
+  const generatedCast = Object.fromEntries(assets.list('character').map(character => [character.id, character]));
+  const roster = Object.fromEntries(Object.entries({ ...cast, ...generatedCast }).map(
+    ([id, { name, portrait, world, generated, imageStatus, transparentPortrait }]) =>
+      [id, { name, portrait, world, generated, imageStatus, transparentPortrait }],
   ));
   return { cast: roster, locations: [...publicLocations, ...assets.list('place')], imageGenerationConfigured: Boolean(apiKeys.deepinfra) };
 }
@@ -313,6 +316,13 @@ const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/api/settings/models') return await modelsSettings(req, res);
+    if (req.method === 'GET' && path === '/api/world') return json(res, 200, worldCatalogue());
+    const portraitPath = path.match(/^\/api\/characters\/(n[a-f0-9]{24})\/portrait$/u);
+    if (req.method === 'POST' && portraitPath) {
+      if (!apiKeys.deepinfra) throw new RequestError(503, '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。');
+      if (!assets.regeneratePortrait(portraitPath[1])) throw new RequestError(404, '生成キャラクターが見つかりません。');
+      return json(res, 202, worldCatalogue());
+    }
     const characterPath = path.match(/^\/api\/characters\/([a-zA-Z0-9]+)$/);
     if (characterPath) return await characterSettings(req, res, characterPath[1]);
     const generatedImage = path.match(/^\/generated\/([nl][a-f0-9]{24})$/u);

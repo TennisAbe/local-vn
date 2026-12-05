@@ -11,5 +11,8 @@
     "dev": "node --env-file-if-exists=.env.local --watch server.js",
     "test": "node --test",
     "import-portraits": "node scripts/import-portraits.js"
+  },
+  "dependencies": {
+    "sharp": "^0.34.5"
   }
 }
