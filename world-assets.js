@@ -59,7 +59,7 @@ export function createWorldAssets(db, imageApiKey) {
     if (!row.mime && imageApiKey) {
       try {
         const prompt = JSON.parse(row.record).imagePrompt;
-        const { bytes, mime } = await requestImage({ apiKey: imageApiKey, prompt, size: '768x1024' });
+        const { bytes, mime } = await requestImage({ apiKey: imageApiKey, prompt });
         saveImage.run(bytes, mime, id);
       } catch (error) {
         console.warn(`DeepInfra の画像生成を完了できませんでした（${id}）`, error.message);

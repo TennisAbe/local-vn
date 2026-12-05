@@ -73,6 +73,17 @@ npm.cmd run import-portraits -- "$env:USERPROFILE\Downloads\noctalith-comic-refe
 
 「履歴」の「生成時のキャラ設定」で、その返信に使った話者、一人称、主人公の呼び方、使用トークンを確認できます。資料 ZIP から取り込んだ値を画面で編集した場合、ここには生成時点の編集後の値が表示されます。
 
+### 親密な場面の参考台詞を登録する
+
+`intimate-dialogue-collection.txt` を `package.json` と同じ階層の `data` フォルダーへ置き、NOCTALITH を再起動します。添付ファイルを Windows のダウンロードフォルダーに保存した場合、プロジェクトのフォルダーを開いた PowerShell で次のコマンドを実行できます。
+
+```powershell
+New-Item -ItemType Directory -Force .\data
+Copy-Item "$env:USERPROFILE\Downloads\intimate-dialogue-collection.txt" ".\data\intimate-dialogue-collection.txt"
+```
+
+起動時に読み込んだ台詞の件数が表示されます。該当する場面で、現在の段階に近い最大3行を選択中のモデルに渡します。資料の表現の強さや言葉の調子を参考にし、発言はキャラ設定の一人称・呼び方・口調に合わせて作ります。台詞集のファイルはPCの `data` フォルダーに保存されます。
+
 ## 物語の記憶
 
 会話を生成するときは、シナリオごとに確定済みの直近最大6ターン、場面転換前後のやり取り、今の話題に関連する過去の会話やプロローグの抜粋を参照します。以前のセーブもそのまま使えます。再生成した返信は、採用したものが以後の参照対象になります。

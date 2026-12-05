@@ -8,12 +8,16 @@ import { characterProfile, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONI
 import { chatModel, chatProvider, chatProviders } from './chat.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
 import intro from './intro.json' with { type: 'json' };
+import { loadIntimateDialogue } from './intimate-dialogue.js';
 import { locationFor, locations, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
 import { createWorldAssets, newCharacterNames } from './world-assets.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+const intimateDialogue = await loadIntimateDialogue(resolve(root, 'data/intimate-dialogue-collection.txt'));
+const intimateCount = [...intimateDialogue.values()].reduce((sum, section) => sum + section.lines.length, 0);
+if (intimateCount) console.log(`親密な場面の参考台詞を読み込みました（${intimateCount}件）。`);
 const portraits = resolve(root, 'data/portraits');
 const sourceCast = { ...await loadCast(portraits) };
 for (const block of intro) {
@@ -212,7 +216,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
   try {
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
-        ...chat, cast, sourceCast, addressed, departed,
+        ...chat, cast, sourceCast, addressed, departed, intimateDialogue,
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),
       background,

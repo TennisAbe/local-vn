@@ -7,13 +7,31 @@ export const deepInfraModels = [
   { id: 'moonshotai/Kimi-K2.6', name: 'Kimi K2.6', label: 'Kimi', thinking: true, note: '長い文脈や複数の条件に対応する比較候補。出力単価は高め。', input: 0.75, output: 3.5 },
 ];
 
-export async function requestImage({ apiKey, prompt, size }) {
+export async function requestImage({ apiKey, prompt }) {
   const response = await fetch('https://api.deepinfra.com/v1/openai/images/generations', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90000),
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, size, n: 1, response_format: 'b64_json' }),
+    body: JSON.stringify({
+      model: 'black-forest-labs/FLUX-1-schnell',
+      prompt,
+      size: '1024x1024',
+      n: 1,
+      response_format: 'b64_json',
+    }),
   });
-  if (!response.ok) throw new Error(`DeepInfra の画像生成に失敗しました（HTTP ${response.status}）。`);
+  if (!response.ok) {
+    const body = response.status === 422 ? await response.json().catch(() => null) : null;
+    const fields = new Set();
+    const detail = Array.isArray(body?.detail) ? body.detail : [];
+    for (const error of detail) {
+      const field = Array.isArray(error?.loc) ? error.loc.at(-1) : null;
+      if (['model', 'size', 'prompt', 'n', 'response_format'].includes(field)) fields.add(field);
+    }
+    const param = body?.error?.param;
+    if (['model', 'size', 'prompt', 'n', 'response_format'].includes(param)) fields.add(param);
+    const validation = fields.size ? ` 検証項目 ${[...fields].join('、')}` : '';
+    throw new Error(`DeepInfra の画像生成に失敗しました（HTTP ${response.status}）。${validation}`);
+  }
   const encoded = (await response.json())?.data?.[0]?.b64_json;
   if (typeof encoded !== 'string' || encoded.length > 12_000_000) throw new Error('画像を読み取れませんでした。');
   const bytes = Buffer.from(encoded, 'base64');

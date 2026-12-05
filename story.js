@@ -1,6 +1,7 @@
 import { cast, characterProfile, characterPrompt, DEFAULT_COMPANION, dialogueCheck, entranceName, PROTAGONIST } from './characters.js';
 import { chatProviders, parseChatAnswer, readChatUsage, requestChat } from './chat.js';
 import { selectDialogueExamples } from './dialogue-examples.js';
+import { selectIntimateDialogue } from './intimate-dialogue.js';
 import { ReplyFormatError, resolveSpeaker, validateBlocks } from './reply-blocks.js';
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
 import { recallStory, recentTurnCount } from './story-memory.js';
@@ -69,7 +70,9 @@ export async function generateReply(session, turns, input, config) {
   const protagonist = session.protagonist ?? cast.protagonist.name;
   const speakAsMikado = config.speakAsMikado === true;
   const visitors = sceneVisitors(scene, turns, input, roster, config.departed);
-  const intimate = isIntimateScene(input, turns, scene, session.awaitingReply);
+  const intimateExamples = selectIntimateDialogue(config.intimateDialogue, input, turns, scene, session.awaitingReply);
+  const intimate = intimateExamples.length > 0 || isIntimateScene(input, turns, scene, session.awaitingReply);
+  const intimateReferenceTexts = new Set(intimateExamples.map(({ text }) => normalizeText(text)));
   const checks = new Map([...participants, ...visitors].map(id => [id, dialogueCheck(roster[id], protagonist)]));
   const recent = turns.slice(-recentTurnCount);
   const protagonistText = new Set([...recent.flatMap(turn => turn.input), ...input].map(block => normalizeText(block.text)));
@@ -156,6 +159,9 @@ export async function generateReply(session, turns, input, config) {
     ...(protagonistContext ? ['主人公のプロフィール:\n' + protagonistContext] : []),
     ...(mikadoExamples.length ? ['ミカドの口調例（文面を転載せず、今回の文脈に合わせる）: ' + JSON.stringify(mikadoExamples)] : []),
     ...storyStyle(roster, [...participants, ...visitors], protagonist, intimate),
+    ...(intimateExamples.length ? [
+      '次は現在の場面に合う汎用の台詞資料です。驚きから本音に移る間、息を整えながら言葉を続ける調子、本人から次の一手を返す強さを参考にしてください。台詞は同程度の具体性と感情の強さで、各話者の一人称・呼び方・語尾に合わせて新しく書きます。出来事、人物の指示、文面を資料から持ち込まず、今回の場面の進み具合を守ってください。参考台詞: ' + JSON.stringify(intimateExamples),
+    ] : []),
     '入力の地の文は、プレイヤーが場面に置いた人物の行動や出来事です。完了した出来事は、過去の返答と違っていても、今回起きた事実として受け取ってください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
     '過去の会話を転載しないでください。入力にない主人公の行動や内心を地の文で決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
@@ -233,7 +239,8 @@ export async function generateReply(session, turns, input, config) {
     const blocks = requested.filter(block => {
       const text = normalizeText(block.text);
       if ((arrival && blockKey(block) === blockKey(arrival)) || seen.has(blockKey(block))
-        || protagonistText.has(text) || playerText.has(text) || references.get(block.speaker)?.has(text)) return false;
+        || protagonistText.has(text) || playerText.has(text) || references.get(block.speaker)?.has(text)
+        || (block.kind === 'speech' && intimateReferenceTexts.has(text))) return false;
       if (block.kind === 'speech') {
         if (block.speaker === PROTAGONIST) {
           if (!npcSpoke || mikadoSpoke || mikadoCheck?.(block.text)) return false;

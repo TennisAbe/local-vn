@@ -131,7 +131,9 @@ function updatePortraitStatus() {
   if (generated.length && imageGenerationConfigured) {
     messages.push(`${generated.map(image => image.alt).join('・')}の立ち絵を表示できません。もう一度登場させると生成を試せます。`);
   }
-  if (!Object.values(cast).some(character => character.portrait && !character.generated)) {
+  const needsImport = !Object.values(cast).some(character => character.portrait && !character.generated);
+  select('portrait-help').hidden = !needsImport && missing.length === generated.length;
+  if (needsImport) {
     messages.push('既存キャラの立ち絵を表示するには、キャラクター資料を取り込んでください。');
   } else if (missing.length > generated.length) {
     messages.push(`${missing.filter(image => !image.hasAttribute('data-generated')).map(image => image.alt).join('・')}の立ち絵を読み込めません。data/portraits を確認してください。`);
