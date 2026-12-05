@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { characterProfile, entranceNames } from './characters.js';
-import { parseDeepInfraAnswer, requestDeepInfra, requestImage } from './deepinfra.js';
+import { chatModel, parseChatAnswer, requestChat } from './chat.js';
+import { requestImage } from './deepinfra.js';
 
 const normalize = name => name.normalize('NFKC').trim();
 const nameKey = name => normalize(name).toLowerCase();
@@ -23,7 +24,7 @@ export function newCharacterNames(input, roster, protagonist) {
   return [...found];
 }
 
-export function createWorldAssets(db, apiKey) {
+export function createWorldAssets(db, imageApiKey) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS world_assets (
       id TEXT PRIMARY KEY,
@@ -50,15 +51,15 @@ export function createWorldAssets(db, apiKey) {
     let row = get.get(id);
     if (!row) {
       const record = kind === 'character'
-        ? await makeCharacter(name, context, apiKey)
+        ? await makeCharacter(name, context)
         : { name, imagePrompt: `Fantasy visual novel background of the location “${name}” in a gothic palace world. ${context.detail ?? ''}. Vertical composition for mobile, eye-level perspective, detailed architecture, no people, no UI, no text.` };
       save.run(id, kind, JSON.stringify(record));
       row = get.get(id);
     }
-    if (!row.mime && apiKey) {
+    if (!row.mime && imageApiKey) {
       try {
         const prompt = JSON.parse(row.record).imagePrompt;
-        const { bytes, mime } = await requestImage({ apiKey, prompt, size: '768x1024' });
+        const { bytes, mime } = await requestImage({ apiKey: imageApiKey, prompt, size: '768x1024' });
         saveImage.run(bytes, mime, id);
       } catch (error) {
         console.warn(`DeepInfra の画像生成を完了できませんでした（${id}）`, error.message);
@@ -86,19 +87,20 @@ export function createWorldAssets(db, apiKey) {
   };
 }
 
-async function makeCharacter(name, { model, place, detail, protagonist }, apiKey) {
+async function makeCharacter(name, { chat, place, detail, protagonist }) {
   let profile = {};
   let appearance = '';
-  if (apiKey) {
+  if (chat?.apiKey) {
     try {
-      const response = await requestDeepInfra({
-        apiKey, model, thinking: false, maxTokens: 650, signal: AbortSignal.timeout(40000),
+      const thinking = chatModel(chat.provider, chat.model)?.alwaysThinking === true;
+      const response = await requestChat({
+        ...chat, thinking, maxTokens: thinking ? 3072 : 650, signal: AbortSignal.timeout(thinking ? 90000 : 40000),
         messages: [
           { role: 'system', content: '日本語のファンタジーラブコメに新しく登場した人物一人の設定を作ります。場面に自然な役割と個性を与え、元の入力に明示された設定を守ります。出来事の続きを書かず、短い文字列 pronoun（一人称）、address（主人公の呼び方）、voice（口調と短い台詞例）、personality、background（役柄と外見）、relationship、appearance（画像生成用の英語の外見）を持つ JSON を返してください。' },
           { role: 'user', content: JSON.stringify({ name, place, protagonist, introduction: detail }) },
         ],
       });
-      const result = parseDeepInfraAnswer(response?.choices?.[0]);
+      const result = parseChatAnswer(response?.choices?.[0], chat.provider);
       profile = characterProfile({ profile: result });
       if (typeof result?.appearance === 'string') appearance = result.appearance.slice(0, 350);
     } catch {

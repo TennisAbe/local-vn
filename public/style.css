@@ -191,6 +191,7 @@ dialog::backdrop { background: #080c10bb; }
 .settings-status { font-size: 13px; margin: 8px 0 12px; }
 .settings-status:empty { display: none; }
 #thinking-option, #mikado-option, #new-place-option { margin-top: 14px; }
+#model-form .settings-label + .settings-label { display: block; margin-top: 12px; }
 .thinking-toggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
 .thinking-toggle input { width: auto; margin: 0; accent-color: var(--gold); }
 #thinking-help, #mikado-help, #location-help { color: var(--muted); font-size: 12px; margin: 5px 0 0; }

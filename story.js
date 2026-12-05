@@ -1,5 +1,5 @@
 import { cast, characterProfile, characterPrompt, DEFAULT_COMPANION, dialogueCheck, entranceName, PROTAGONIST } from './characters.js';
-import { parseDeepInfraAnswer, readDeepInfraUsage, requestDeepInfra } from './deepinfra.js';
+import { chatProviders, parseChatAnswer, readChatUsage, requestChat } from './chat.js';
 import { selectDialogueExamples } from './dialogue-examples.js';
 import { ReplyFormatError, resolveSpeaker, validateBlocks } from './reply-blocks.js';
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
@@ -61,6 +61,7 @@ function playerBlocks(input, polished, check) {
 }
 
 export async function generateReply(session, turns, input, config) {
+  const provider = config.provider ?? chatProviders.deepinfra;
   const roster = config.cast ?? cast;
   const scene = sceneWithParticipants(session.scene, roster);
   const { companion: speaker, participants } = scene;
@@ -176,7 +177,8 @@ export async function generateReply(session, turns, input, config) {
   let failure;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const data = await requestDeepInfra({
+    const data = await requestChat({
+      provider,
       apiKey: config.apiKey,
       model: config.model,
       thinking,
@@ -184,7 +186,7 @@ export async function generateReply(session, turns, input, config) {
       maxTokens,
       signal,
     });
-    const attemptUsage = readDeepInfraUsage(data?.usage);
+    const attemptUsage = readChatUsage(data?.usage);
     if (attemptUsage) {
       usage = {
         input: (usage?.input ?? 0) + attemptUsage.input,
@@ -193,10 +195,10 @@ export async function generateReply(session, turns, input, config) {
       };
     }
     const choice = data?.choices?.[0];
-    if (choice?.finish_reason === 'content_filter') throw new Error('DeepInfra が生成内容を制限しました。');
+    if (choice?.finish_reason === 'content_filter') throw new Error(`${provider.name} が生成内容を制限しました。`);
     let reply, requested, arrival;
     try {
-      reply = parseDeepInfraAnswer(choice);
+      reply = parseChatAnswer(choice, provider);
       if (reply?.entrance != null) {
         const id = resolveSpeaker(reply.entrance.speaker, visitors, roster);
         const text = typeof reply.entrance.text === 'string' ? reply.entrance.text.trim() : '';

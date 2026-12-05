@@ -92,8 +92,12 @@
 
   <dialog id="model-dialog" aria-labelledby="model-title">
     <form id="model-form">
-      <div class="dialog-heading"><h2 id="model-title">DeepInfra モデル選択</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <div class="dialog-heading"><h2 id="model-title">モデル選択</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <label class="settings-label">接続先<select id="model-provider" name="provider" disabled></select></label>
       <label class="settings-label">使用するモデル<select id="model-picker" name="model" disabled></select></label>
+      <label id="custom-model-option" class="settings-label" hidden>Chutes のモデルID
+        <input id="custom-model" maxlength="160" spellcheck="false" autocapitalize="none" required disabled>
+      </label>
       <div id="model-description" class="model-description" aria-live="polite"></div>
       <div id="thinking-option" hidden>
         <label class="thinking-toggle"><input id="model-thinking" type="checkbox" aria-describedby="thinking-help"> Thinking（思考モード）</label>

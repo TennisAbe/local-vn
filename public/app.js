@@ -12,18 +12,19 @@ const characterPicker = select('character-picker');
 let session;
 let cast = {};
 let locations = [];
+let imageGenerationConfigured = false;
 let candidate;
 let busy = false;
 let listScroll = 0;
 let navigation = 0;
 let profileRequest = 0;
-let thinkingModes = {};
-let modelOptions = [];
+let modelProviders = [];
 
 function updateWorld(world) {
   if (!world) return;
   cast = world.cast;
   locations = world.locations;
+  imageGenerationConfigured = world.imageGenerationConfigured;
   select('location-list').replaceChildren(...locations.map(({ name }) => new Option(name, name)));
 }
 
@@ -127,14 +128,20 @@ function updatePortraitStatus() {
   const missing = session ? [...select('cast-row').querySelectorAll('img')]
     .filter(image => image.alt && (!image.hasAttribute('src') || image.dataset.failed)) : [];
   const generated = missing.filter(image => image.hasAttribute('data-generated'));
-  if (generated.length) messages.push(`${generated.map(image => image.alt).join('・')}の立ち絵を表示できません。もう一度登場させると生成を試せます。`);
+  if (generated.length && imageGenerationConfigured) {
+    messages.push(`${generated.map(image => image.alt).join('・')}の立ち絵を表示できません。もう一度登場させると生成を試せます。`);
+  }
   if (!Object.values(cast).some(character => character.portrait && !character.generated)) {
     messages.push('既存キャラの立ち絵を表示するには、キャラクター資料を取り込んでください。');
   } else if (missing.length > generated.length) {
     messages.push(`${missing.filter(image => !image.hasAttribute('data-generated')).map(image => image.alt).join('・')}の立ち絵を読み込めません。data/portraits を確認してください。`);
   }
   const place = locations.find(location => location.name === select('place').textContent);
-  if (session && place?.generated && !place.image) messages.push('背景を表示できません。同じ場所を選び直すと生成を試せます。');
+  const missingBackground = session && place?.generated && !place.image;
+  if (missingBackground && imageGenerationConfigured) messages.push('背景を表示できません。同じ場所を選び直すと生成を試せます。');
+  if ((generated.length || missingBackground) && !imageGenerationConfigured) {
+    messages.push('新しい画像を生成するには .env.local に DEEPINFRA_API_KEY を設定してください。');
+  }
   const message = messages.join(' ');
   select('portrait-status-text').textContent = message;
   select('portrait-status').hidden = !message;
@@ -145,10 +152,15 @@ function backgroundFor(place) {
   return image ? `url("${image}")` : null;
 }
 
-function modelLabel(model, configured) {
-  select('model-label').textContent = modelOptions.find(option => option.id === model)?.label
+function providerName(id) {
+  return id === 'chutes' ? 'Chutes' : 'DeepInfra';
+}
+
+function modelLabel(model, provider, configured) {
+  const options = modelProviders.find(option => option.id === provider)?.models;
+  select('model-label').textContent = options?.find(option => option.id === model)?.label
     ?? model.split('/').at(-1).replace(/^DeepSeek-V\d+(?:\.\d+)?-/u, '');
-  select('model-button').title = configured ? model : 'DeepInfra API キー未設定';
+  select('model-button').title = configured ? `${providerName(provider)} · ${model}` : `${providerName(provider)} API キー未設定`;
   select('model-button').dataset.state = configured ? 'configured' : 'unconfigured';
 }
 
@@ -224,12 +236,12 @@ function setPlaying(playing) {
 async function showList(ticket) {
   session = undefined;
   setPlaying(false);
-  const { sessions, model, configured, cast: roster, locations: places } = await api('');
+  const { sessions, model, provider, configured, ...world } = await api('');
   if (ticket !== navigation) return;
-  updateWorld({ cast: roster, locations: places });
+  updateWorld(world);
   updatePortraitStatus();
   select('characters-button').disabled = busy;
-  modelLabel(model, configured);
+  modelLabel(model, provider, configured);
   select('session-list').replaceChildren(...sessions.map(item => {
     const link = element('a', '', 'session-card');
     link.href = '#' + item.id;
@@ -409,7 +421,8 @@ select('history-button').addEventListener('click', () => {
   select('memory-status').textContent = '';
   const entries = session.turns.map((turn, index) => {
     const entry = element('section', '', 'history-entry');
-    entry.append(element('h3', `ターン ${index + 1} · ${turn.model}`));
+    const model = turn.provider === 'chutes' ? `Chutes · ${turn.model}` : turn.model;
+    entry.append(element('h3', `ターン ${index + 1} · ${model}`));
     if (turn.model !== 'デモ応答') entry.append(turnVoice(turn));
     const player = turn.blocks.filter(block => block.playerAction || block.playerInput);
     const input = player.some(block => block.playerInput) ? player : turn.input;
@@ -483,36 +496,60 @@ select('accept').addEventListener('click', () => perform(async (active, post) =>
   render();
 }, { status: candidateDialog.querySelector('.dialog-error') }));
 
+function selectedModelProvider() {
+  return modelProviders.find(provider => provider.id === select('model-provider').value);
+}
+
 function updateModelOption() {
+  const provider = selectedModelProvider();
   const id = select('model-picker').value;
-  const model = modelOptions.find(option => option.id === id);
+  const model = provider.models.find(option => option.id === id);
+  const custom = id === '__custom__';
+  select('custom-model-option').hidden = !custom;
+  select('custom-model').disabled = !custom;
   select('thinking-option').hidden = !model?.thinking;
-  select('model-thinking').checked = model?.thinking && thinkingModes[id] === true;
+  select('model-thinking').checked = model?.thinking === true && provider.thinkingModes[id] === true;
   const description = select('model-description');
   description.replaceChildren();
   if (model) description.append(element('p', model.note),
     element('p', `参考価格（100万トークンあたり） 入力 $${model.input} ／ 出力 $${model.output}`));
+  if (custom) description.append(element('p', 'ChutesのカタログにあるモデルIDを入力してください。'));
+  select('model-status').textContent = provider.configured ? ''
+    : `.env.local に ${provider.key} を設定し、NOCTALITH を再起動してください。`;
+}
+
+function updateProviderOption() {
+  const provider = selectedModelProvider();
+  const picker = select('model-picker');
+  const options = provider.models.map(({ id, name }) => new Option(name, id));
+  if (provider.customModel) options.push(new Option('モデルIDを入力', '__custom__'));
+  picker.replaceChildren(...options);
+  const custom = provider.customModel && !provider.models.some(model => model.id === provider.active);
+  picker.value = custom ? '__custom__' : provider.active;
+  select('custom-model').value = custom ? provider.active : '';
+  updateModelOption();
 }
 
 async function loadModels() {
+  const providerPicker = select('model-provider');
   const picker = select('model-picker');
   const submit = modelsForm.querySelector('[type="submit"]');
   const status = select('model-status');
-  picker.disabled = submit.disabled = true;
+  providerPicker.disabled = picker.disabled = submit.disabled = true;
+  select('custom-model-option').hidden = true;
+  select('custom-model').disabled = true;
   select('thinking-option').hidden = true;
   status.textContent = 'モデル設定を読み込み中…';
   try {
-    const { active, models, configured, thinkingModes: modes, mikado } = await request('/api/settings/models');
-    modelOptions = models;
-    picker.replaceChildren(...models.map(({ id, name }) => new Option(name, id)));
-    picker.value = active;
-    thinkingModes = modes;
-    updateModelOption();
+    const { active, provider, providers, configured, mikado } = await request('/api/settings/models');
+    modelProviders = providers;
+    providerPicker.replaceChildren(...providers.map(item => new Option(item.name, item.id)));
+    providerPicker.value = provider;
+    updateProviderOption();
     select('model-mikado').checked = mikado;
     select('model-mikado').disabled = false;
-    modelLabel(active, configured);
-    status.textContent = configured ? '' : '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。';
-    picker.disabled = submit.disabled = false;
+    modelLabel(active, provider, configured);
+    providerPicker.disabled = picker.disabled = submit.disabled = false;
   } catch (error) {
     status.textContent = error.message;
   }
@@ -523,21 +560,29 @@ select('model-button').addEventListener('click', () => {
   loadModels();
 });
 select('model-picker').addEventListener('change', updateModelOption);
+select('model-provider').addEventListener('change', updateProviderOption);
 modelsForm.addEventListener('submit', async event => {
   event.preventDefault();
   const submit = modelsForm.querySelector('[type="submit"]');
+  const providerPicker = select('model-provider');
   const picker = select('model-picker');
+  const custom = select('custom-model');
   const thinking = select('model-thinking');
   const mikado = select('model-mikado');
-  submit.disabled = picker.disabled = thinking.disabled = mikado.disabled = true;
+  const useCustom = picker.value === '__custom__';
+  const model = useCustom ? custom.value.trim() : picker.value;
+  submit.disabled = providerPicker.disabled = picker.disabled = custom.disabled = thinking.disabled = mikado.disabled = true;
   try {
-    const { active, configured } = await request('/api/settings/models', { model: picker.value, thinking: thinking.checked, mikado: mikado.checked });
-    modelLabel(active, configured);
+    const { active, provider, configured } = await request('/api/settings/models', {
+      provider: providerPicker.value, model, thinking: thinking.checked, mikado: mikado.checked,
+    });
+    modelLabel(active, provider, configured);
     select('model-dialog').close();
   } catch (error) {
     select('model-status').textContent = error.message;
   } finally {
-    submit.disabled = picker.disabled = thinking.disabled = mikado.disabled = false;
+    submit.disabled = providerPicker.disabled = picker.disabled = thinking.disabled = mikado.disabled = false;
+    custom.disabled = !useCustom;
   }
 });
 

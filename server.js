@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { characterProfile, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
-import { deepInfraModel, deepInfraModels } from './deepinfra.js';
+import { chatModel, chatProvider, chatProviders } from './chat.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
 import intro from './intro.json' with { type: 'json' };
 import { locationFor, locations, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
@@ -20,8 +20,7 @@ for (const block of intro) {
   if (block.speaker) sourceCast[block.speaker] ??= { name: block.name, world: '八星剣' };
 }
 const dbPath = resolve(process.env.NOCTALITH_DB || resolve(root, 'data/noctalith.sqlite'));
-const apiKey = process.env.DEEPINFRA_API_KEY?.trim();
-const configured = Boolean(apiKey);
+const apiKeys = Object.fromEntries(Object.values(chatProviders).map(provider => [provider.id, process.env[provider.key]?.trim()]));
 await mkdir(dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);
 db.exec(`
@@ -36,7 +35,7 @@ db.exec(`
     value TEXT NOT NULL
   );
 `);
-const assets = createWorldAssets(db, apiKey);
+const assets = createWorldAssets(db, apiKeys.deepinfra);
 for (const character of assets.list('character')) sourceCast[character.id] = character;
 
 const get = db.prepare('SELECT * FROM sessions WHERE id = ?');
@@ -46,7 +45,7 @@ const list = db.prepare('SELECT * FROM sessions');
 const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 const putModelSettings = db.prepare(`
-  INSERT INTO settings (key, value) VALUES ('deepinfra:model', ?), (?, ?), ('deepinfra:mikado', ?)
+  INSERT INTO settings (key, value) VALUES ('chat:provider', ?), (?, ?), (?, ?), ('deepinfra:mikado', ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `);
 const generating = new Set();
@@ -57,12 +56,27 @@ function setting(key, fallback) {
   return row ? JSON.parse(row.value) : fallback;
 }
 
-function modelName() {
-  return setting('deepinfra:model', deepInfraModels[0].id);
+function activeProvider() {
+  const defaultProvider = apiKeys.chutes && !apiKeys.deepinfra ? chatProviders.chutes : chatProviders.deepinfra;
+  return chatProvider(setting('chat:provider', defaultProvider.id)) ?? defaultProvider;
 }
 
-function thinkingFor(model) {
-  return deepInfraModel(model)?.thinking === true && setting('deepinfra:thinking:' + model, false) === true;
+function modelName(provider) {
+  const model = setting(provider.id + ':model', provider.models[0].id);
+  return chatModel(provider, model)?.id ?? provider.models[0].id;
+}
+
+function thinkingFor(provider, option) {
+  return option.alwaysThinking === true
+    || (option.thinking === true && setting(provider.id + ':thinking:' + option.id, false) === true);
+}
+
+function providerSettings(provider) {
+  return {
+    id: provider.id, name: provider.name, key: provider.key, active: modelName(provider),
+    models: provider.models, customModel: provider.customModel === true, configured: Boolean(apiKeys[provider.id]),
+    thinkingModes: Object.fromEntries(provider.models.map(option => [option.id, thinkingFor(provider, option)])),
+  };
 }
 
 function mikadoEnabled() {
@@ -174,15 +188,19 @@ async function placeAsset(place, detail) {
 }
 
 async function makeTurn(session, history, raw, sceneBefore) {
-  if (!configured) throw new RequestError(503, '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。');
+  const provider = activeProvider();
+  const apiKey = apiKeys[provider.id];
+  if (!apiKey) throw new RequestError(503, `.env.local に ${provider.key} を設定し、NOCTALITH を再起動してください。`);
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
-  const model = modelName();
+  const model = modelName(provider);
+  const option = chatModel(provider, model);
+  const chat = { provider, apiKey, model, thinking: thinkingFor(provider, option) };
   const newPeople = newCharacterNames(input, cast, session.protagonist);
   const detail = input.filter(block => block.kind === 'narration').map(block => block.text).join(' ').slice(0, 450);
   const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), cast, session.protagonist);
   const characters = await Promise.all(newPeople.map(name => assets.ensure('character', name, {
-    model, place: tentative.scene.place, protagonist: session.protagonist, detail,
+    chat, place: tentative.scene.place, protagonist: session.protagonist, detail,
   })));
   for (const character of characters) {
     sourceCast[character.id] = character;
@@ -194,7 +212,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
   try {
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
-        cast, sourceCast, model, thinking: thinkingFor(model), apiKey, addressed, departed,
+        ...chat, cast, sourceCast, addressed, departed,
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),
       background,
@@ -209,24 +227,32 @@ async function makeTurn(session, history, raw, sceneBefore) {
     scene.participants.push(arrival);
     scene.companion ??= arrival;
   }
-  return { raw, input, ...reply, scene, sceneBefore, createdAt: new Date().toISOString() };
+  if (option.custom) delete reply.thinking;
+  return { raw, input, ...reply, provider: provider.id, scene, sceneBefore, createdAt: new Date().toISOString() };
 }
 
 async function modelsSettings(req, res) {
   if (req.method === 'GET') {
-    const thinkingModes = Object.fromEntries(deepInfraModels.map(({ id }) => [id, thinkingFor(id)]));
-    return json(res, 200, { active: modelName(), models: deepInfraModels, configured, thinkingModes, mikado: mikadoEnabled() });
+    const provider = activeProvider();
+    return json(res, 200, { ...providerSettings(provider), provider: provider.id,
+      providers: Object.values(chatProviders).map(providerSettings), mikado: mikadoEnabled() });
   }
   if (req.method !== 'POST') throw new RequestError(405, 'この操作は利用できません。');
-  const { model, thinking, mikado } = await body(req);
-  const option = deepInfraModel(model);
-  if (!option) throw new RequestError(400, 'DeepInfra のモデルを一覧から選んでください。');
+  const { provider: providerId = activeProvider().id, model, thinking, mikado } = await body(req);
+  const provider = chatProvider(providerId);
+  if (!provider) throw new RequestError(400, '接続先を一覧から選んでください。');
+  const option = chatModel(provider, typeof model === 'string' ? model.trim() : model);
+  if (!option) throw new RequestError(400, provider.customModel
+    ? 'Chutes のモデルを選ぶか、カタログにあるモデルIDを入力してください。'
+    : 'DeepInfra のモデルを一覧から選んでください。');
   if (thinking !== undefined && typeof thinking !== 'boolean') throw new RequestError(400, '思考モードの設定が不正です。');
   if (mikado !== undefined && typeof mikado !== 'boolean') throw new RequestError(400, 'ミカドの自動会話設定が不正です。');
-  const mode = option.thinking && (thinking ?? thinkingFor(model));
+  const mode = option.alwaysThinking === true || (option.thinking === true && (thinking ?? thinkingFor(provider, option)));
   const automatic = mikado ?? mikadoEnabled();
-  putModelSettings.run(JSON.stringify(model), 'deepinfra:thinking:' + model, JSON.stringify(mode), JSON.stringify(automatic));
-  return json(res, 200, { active: model, thinking: mode, configured, mikado: automatic });
+  putModelSettings.run(JSON.stringify(provider.id), provider.id + ':model', JSON.stringify(option.id),
+    provider.id + ':thinking:' + option.id, JSON.stringify(mode), JSON.stringify(automatic));
+  return json(res, 200, { active: option.id, provider: provider.id, thinking: mode,
+    configured: Boolean(apiKeys[provider.id]), mikado: automatic });
 }
 
 async function characterSettings(req, res, id) {
@@ -272,7 +298,7 @@ function worldCatalogue() {
   const roster = Object.fromEntries(Object.entries(cast).map(([id, { name, portrait, world, generated }]) =>
     [id, { name, portrait, world, generated }]
   ));
-  return { cast: roster, locations: [...publicLocations, ...assets.list('place')] };
+  return { cast: roster, locations: [...publicLocations, ...assets.list('place')], imageGenerationConfigured: Boolean(apiKeys.deepinfra) };
 }
 
 function sendSession(res, status, session) {
@@ -310,7 +336,9 @@ const server = createServer(async (req, res) => {
           const { id, title, protagonist, scene, updatedAt } = load(row);
           return { id, title, protagonist, scene, updatedAt };
         }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        return json(res, 200, { sessions, model: modelName(), configured, ...worldCatalogue() });
+        const provider = activeProvider();
+        return json(res, 200, { sessions, model: modelName(provider), provider: provider.id,
+          configured: Boolean(apiKeys[provider.id]), ...worldCatalogue() });
       }
       if (req.method === 'POST') {
         const data = await body(req);

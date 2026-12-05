@@ -15,7 +15,20 @@
 
 表は標準料金かつキャッシュ割引なしでの参考価格です。入力3,000・出力450トークン、1ドル155円なら、生成1回で Flash は約0.09円、Pro は約0.79円です。Thinking や再生成で使用トークンが増えると料金も増えます。新規キャラの設定や画像の生成には別の API リクエストが発生します。最新の価格は DeepInfra のモデルページで確認してください。[DeepInfra モデル一覧](https://deepinfra.com/models) · [参照したカタログ](https://github.com/anomalyco/models.dev/tree/dev/providers/deepinfra/models)
 
-## DeepSeek 以外の比較候補
+## NOCTALITH から使える Chutes のモデル
+
+| モデル | Chutes のモデル ID | 入力 / 出力（100万トークンあたりの参考価格） |
+| --- | --- | --- |
+| DeepSeek V4.1 Flash UNCENSORED | `dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE` | $0.25 / $1.07 |
+| GLM 5.3 Flash UNCENSORED | `dealignai/GLM-5.3-Flash-UNCENSORED-TEE` | $0.12 / $0.45 |
+| Qwen3.8 27B Uncensored | `orcarouter/Qwen3.8-27B-Uncensored-TEE` | $0.039 / $1.25 |
+| Gemma 4 31B Heretic | `coder3101/gemma-4-31B-it-heretic-TEE` | $0.12 / $0.37 |
+| Inkling 2 Mini Uncensored | `OpenUncensored/Inkling-2-Mini-Uncensored-TEE` | $0.10 / $0.40 |
+| DeepSeek V4.1 Flash 1017（比較用） | `deepseek-ai/DeepSeek-V4.1-Flash-1017-TEE` | $0.25 / $1.07 |
+
+Chutes の2026年11月30日版カタログに基づく参考価格です。モデル名の UNCENSORED や Heretic は配信モデル・調整版の名称です。具体的な描写への応答や文章品質はモデルと入力によって変わります。まずは Chutes の DeepSeek V4.1 Flash 1017 と、同じ系統の UNCENSORED 版を同一条件で比較できます。ほかのモデルは、モデル選択画面の「モデルIDを入力」で指定できます。直接入力したモデルには、プロンプトでNOCTALITH用のJSONを指示します。[現在のカタログ](https://llm.chutes.ai/v1/models) · [参照した料金と機能](https://github.com/anomalyco/models.dev/tree/dev/providers/chutes/models)
+
+## OpenRouter の比較候補
 
 - **Cydonia 24B v4.1** (`thedrummer/cydonia-24b-v4.1`)。創作・ロールプレイ向けのモデルです。成人同士の親密な場面を含む物語で、台詞や地の文に変化が出るか試す第一候補です。参考価格は入力 $0.30、出力 $0.50／100万トークンです。[OpenRouter モデルページ](https://openrouter.ai/thedrummer/cydonia-24b-v4.1) · [カタログ情報](https://github.com/anomalyco/models.dev/blob/dev/providers/openrouter/models/thedrummer/cydonia-24b-v4.1.toml)
 - **Dolphin Mistral 24B Venice Edition** (`cognitivecomputations/dolphin-mistral-24b-venice-edition`)。幅広い入力への応答を重視したモデルです。成人向け創作での応答のしやすさと、日本語の口調を維持できるかを併せて試す候補です。参考価格は入力 $0.20、出力 $0.90／100万トークンです。[OpenRouter モデルページ](https://openrouter.ai/cognitivecomputations/dolphin-mistral-24b-venice-edition) · [カタログ情報](https://github.com/anomalyco/models.dev/blob/dev/providers/openrouter/models/cognitivecomputations/dolphin-mistral-24b-venice-edition.toml)
@@ -25,6 +38,7 @@ OpenRouter ではモデルの配信事業者によって利用条件、データ
 ## 利用手順
 
 - **DeepInfra** の管理画面で API キーを発行し、PC 上の `.env.local` に `DEEPINFRA_API_KEY` を設定します。Windows での設定と起動は [NOCTALITH の README](../README.md#deepinfra-の設定と起動windows) を参照してください。[DeepInfra の API ガイド](https://docs.deepinfra.com/quickstart)
+- **Chutes** の管理画面で API キーを発行し、`.env.local` に `CHUTES_API_KEY` を設定します。起動後、モデル選択画面で接続先に Chutes を指定します。[Windows での設定手順](../README.md#chutes-で会話を生成するwindows)
 - **OpenRouter** はアカウントを作り、Credits で残高を追加します。モデルページの指示に沿ってブラウザや API で試せます。API を使う場合は Keys で別のキーを発行します。NOCTALITH に追加する場合は、接続先と JSON 形式の対応を検証する実装が別途必要です。[Credits](https://openrouter.ai/credits) · [Keys](https://openrouter.ai/settings/keys)
 
 比較時は、同じキャラ設定と会話履歴で「ヤミ、どうした？」のような短い質問、会話相手の交代、成人同士の合意のある親密な場面をそれぞれ試します。直近の入力への応答、話者・一人称の一致、言い換えによる反復の少なさ、JSON の成功率を見れば、実際のプレイに近い条件で比較できます。
