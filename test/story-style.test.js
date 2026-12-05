@@ -57,6 +57,11 @@ test('親密な場面では既出の反応を繰り返さず、短い続きで�
   await generateReply(current, [previous, changedTopic], parseInput('もっと'), config);
   await generateReply({ ...current, awaitingReply: true }, [previous, followUp], parseInput('もっと'), config);
   await generateReply({ ...current, scene: { ...scene, place: '食堂' } }, [previous, followUp], parseInput('もっと'), config);
+  await generateReply(current, [previous], parseInput('*焦らすように触る*'), config);
+  for (const prompt of prompts) {
+    assert.match(prompt, /親密な場面では、婉曲表現で行為や触れた箇所を曖昧にしない/u);
+    assert.match(prompt, /誰がどこにどう触れ、その瞬間に相手の身体にどんな反応が起きたかを具体的に/u);
+  }
   for (const prompt of prompts.slice(0, 3)) {
     assert.match(prompt, /反応は一段ずつ変化させます/u);
     assert.match(prompt, /一人称：私/u);
@@ -66,5 +71,5 @@ test('親密な場面では既出の反応を繰り返さず、短い続きで�
     assert.doesNotMatch(prompt, /反応は一段ずつ変化させます/u);
     assert.doesNotMatch(prompt, /不意打ちからねだる/u);
   }
-  assert.equal(fetch.mock.callCount(), 6);
+  assert.equal(fetch.mock.callCount(), 7);
 });
