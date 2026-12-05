@@ -18,6 +18,19 @@ let listScroll = 0;
 let navigation = 0;
 let profileRequest = 0;
 let thinkingModes = {};
+let modelOptions = [];
+
+function updateWorld(world) {
+  if (!world) return;
+  cast = world.cast;
+  locations = world.locations;
+  select('location-list').replaceChildren(...locations.map(({ name }) => new Option(name, name)));
+}
+
+function showSession(next) {
+  updateWorld(next.world);
+  session = next;
+}
 
 async function request(path, payload) {
   const response = await fetch(path, payload === undefined ? {} : {
@@ -54,6 +67,7 @@ function speakerName(id) {
 
 function portrait(image, character) {
   image.alt = character?.name ?? '';
+  image.toggleAttribute('data-generated', character?.generated === true);
   const path = character?.portrait;
   if (image.getAttribute('src') === (path ?? null)) return;
   image.hidden = true;
@@ -75,17 +89,18 @@ function watchPortrait(image, onChange = () => {}) {
   });
 }
 
-function renderPortraits(items, speaker) {
+function renderPortraits(items, speaker, introStart) {
   const row = select('cast-row');
   const upcoming = new Set(items.slice(session.cursor + 1).map(block => block.arrival).filter(Boolean));
-  const present = session.scene.participants.filter(id => Object.hasOwn(cast, id) && !upcoming.has(id));
+  const previousSpeakers = items.slice(introStart ?? 0, session.cursor).reverse().filter(block => block.kind === 'speech').map(block => block.speaker);
+  const participants = introStart === undefined ? session.scene.participants : [speaker, ...previousSpeakers];
+  const present = [...new Set(participants)].filter(id => id !== 'protagonist' && Object.hasOwn(cast, id) && !upcoming.has(id));
   const actor = Object.values(cast).find(character => character.name === session.protagonist);
   const lineup = [...(actor ? ['protagonist'] : []), ...present];
-  const previousSpeakers = items.slice(0, session.cursor).reverse().filter(block => block.kind === 'speech').map(block => block.speaker);
   const priority = [speaker, previousSpeakers[0], session.scene.companion, 'protagonist', ...present];
   const selected = [...new Set(priority)].filter(id => lineup.includes(id)).slice(0, 2);
   const visible = lineup.filter(id => selected.includes(id));
-  const signature = JSON.stringify([session.protagonist, visible]);
+  const signature = JSON.stringify(visible.map(id => [id, (id === 'protagonist' ? actor : cast[id])?.portrait]));
   if (row.dataset.characters !== signature) {
     row.dataset.characters = signature;
     row.replaceChildren(...visible.map(id => {
@@ -108,15 +123,19 @@ function renderPortraits(items, speaker) {
 }
 
 function updatePortraitStatus() {
-  let message = '';
-  if (!Object.values(cast).some(character => character.portrait)) {
-    message = 'キャラクター資料が未取り込みです。立ち絵と追加キャラを使うには資料を取り込んでください。';
-  } else if (session) {
-    const missing = [...select('cast-row').querySelectorAll('img')]
-      .filter(image => image.alt && (!image.hasAttribute('src') || image.dataset.failed))
-      .map(image => image.alt);
-    if (missing.length) message = `${missing.join('・')}の立ち絵を読み込めません。data/portraits を確認してください。`;
+  const messages = [];
+  const missing = session ? [...select('cast-row').querySelectorAll('img')]
+    .filter(image => image.alt && (!image.hasAttribute('src') || image.dataset.failed)) : [];
+  const generated = missing.filter(image => image.hasAttribute('data-generated'));
+  if (generated.length) messages.push(`${generated.map(image => image.alt).join('・')}の立ち絵を表示できません。もう一度登場させると生成を試せます。`);
+  if (!Object.values(cast).some(character => character.portrait && !character.generated)) {
+    messages.push('既存キャラの立ち絵を表示するには、キャラクター資料を取り込んでください。');
+  } else if (missing.length > generated.length) {
+    messages.push(`${missing.filter(image => !image.hasAttribute('data-generated')).map(image => image.alt).join('・')}の立ち絵を読み込めません。data/portraits を確認してください。`);
   }
+  const place = locations.find(location => location.name === select('place').textContent);
+  if (session && place?.generated && !place.image) messages.push('背景を表示できません。同じ場所を選び直すと生成を試せます。');
+  const message = messages.join(' ');
   select('portrait-status-text').textContent = message;
   select('portrait-status').hidden = !message;
 }
@@ -127,7 +146,8 @@ function backgroundFor(place) {
 }
 
 function modelLabel(model, configured) {
-  select('model-label').textContent = model.split('/').at(-1).replace(/^DeepSeek-V\d+(?:\.\d+)?-/u, '');
+  select('model-label').textContent = modelOptions.find(option => option.id === model)?.label
+    ?? model.split('/').at(-1).replace(/^DeepSeek-V\d+(?:\.\d+)?-/u, '');
   select('model-button').title = configured ? model : 'DeepInfra API キー未設定';
   select('model-button').dataset.state = configured ? 'configured' : 'unconfigured';
 }
@@ -153,8 +173,12 @@ function fillCompanions(form, active = 'shuka') {
 
 function controls() {
   const active = Boolean(session);
+  const readingIntro = active && !session.turns.length && !session.awaitingReply
+    && session.intro[0]?.place && session.cursor < session.intro.length - 1;
   select('back').disabled = busy;
-  select('send').disabled = busy || !reply.value.trim();
+  select('send').disabled = busy || readingIntro || !reply.value.trim();
+  reply.placeholder = readingIntro ? 'プロローグを最後まで読むと入力できます' : '台詞を入力、行動は * で囲む';
+  reply.readOnly = Boolean(readingIntro);
   select('previous').disabled = busy || !active || session.cursor === 0;
   select('next').disabled = busy || !active || session.cursor >= blocks().length - 1;
   select('regenerate').disabled = busy || !active || !session.turns.length || !blocks().length;
@@ -165,17 +189,19 @@ function controls() {
 }
 
 function render(changedLine = true) {
-  const { place } = session.scene;
+  const items = blocks();
+  const introStart = !session.turns.length && !session.awaitingReply
+    ? items.slice(0, session.cursor + 1).findLastIndex(block => block.place) : -1;
+  const place = items[introStart]?.place ?? session.scene.place;
   select('novel-title').textContent = session.title;
   select('place').textContent = place;
   select('stage').style.setProperty('--place-image', backgroundFor(place));
 
-  const items = blocks();
   const block = items[session.cursor];
-  const speaker = block?.kind === 'speech' ? speakerName(block.speaker) : '';
+  const speaker = block?.kind === 'speech' ? speakerName(block.speaker) || block.name : '';
   select('speaker').textContent = speaker || '';
   select('speaker').hidden = !speaker;
-  renderPortraits(items, block?.kind === 'speech' ? block.speaker : null);
+  renderPortraits(items, block?.kind === 'speech' ? block.speaker : null, introStart < 0 ? undefined : introStart);
   select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
   if (changedLine) select('reading').scrollTop = 0;
   select('page').textContent = items.length ? `${session.cursor + 1} / ${items.length}` : '';
@@ -199,9 +225,7 @@ async function showList(ticket) {
   setPlaying(false);
   const { sessions, model, configured, cast: roster, locations: places } = await api('');
   if (ticket !== navigation) return;
-  cast = roster;
-  locations = places;
-  select('location-list').replaceChildren(...locations.map(({ name }) => new Option(name, name)));
+  updateWorld({ cast: roster, locations: places });
   updatePortraitStatus();
   select('characters-button').disabled = busy;
   modelLabel(model, configured);
@@ -237,7 +261,7 @@ async function route() {
     }
     const next = await api('/' + encodeURIComponent(id));
     if (ticket !== navigation) return;
-    session = next;
+    showSession(next);
     reply.value = '';
     notice.textContent = '';
     setPlaying(true);
@@ -272,7 +296,7 @@ async function perform(work, { message = '', status = notice } = {}) {
 function historyBlock(block) {
   const line = element('p', block.text, 'history-line');
   if (block.kind === 'speech') {
-    line.prepend(element('strong', speakerName(block.speaker) || '不明'));
+    line.prepend(element('strong', speakerName(block.speaker) || block.name || '不明'));
   } else {
     line.classList.add('narration');
   }
@@ -317,11 +341,11 @@ reply.addEventListener('keydown', event => {
 select('composer').addEventListener('submit', event => {
   event.preventDefault();
   const raw = reply.value;
-  if (!raw.trim()) return;
+  if (select('send').disabled) return;
   perform(async (active, post) => {
     const saved = await post('turns', { raw });
     if (session !== active) return;
-    session = saved;
+    showSession(saved);
     if (reply.value === raw) reply.value = '';
     if (document.activeElement === reply && matchMedia('(pointer: coarse)').matches) reply.blur();
     render();
@@ -340,16 +364,30 @@ function stepLine(offset) {
 select('previous').addEventListener('click', () => stepLine(-1));
 select('next').addEventListener('click', () => stepLine(1));
 
+const placePicker = locationForm.elements.namedItem('place');
+const newPlace = locationForm.elements.namedItem('newPlace');
+function toggleNewPlace() {
+  const typing = placePicker.value === '__new__';
+  select('new-place-option').hidden = !typing;
+  newPlace.required = typing;
+  newPlace.disabled = !typing;
+  if (typing) newPlace.focus();
+}
+placePicker.addEventListener('change', toggleNewPlace);
 select('location-button').addEventListener('click', () => {
-  const picker = locationForm.elements.namedItem('place');
-  const groups = [new Option('移動先を選択', ''), ...[false, true].map(privateRoom => {
+  const groups = [['共用室', location => !location.privateRoom && !location.generated],
+    ['自室', location => location.privateRoom], ['生成した場所', location => location.generated]].flatMap(([label, filter]) => {
+    const entries = locations.filter(filter);
+    if (!entries.length) return [];
     const group = document.createElement('optgroup');
-    group.label = privateRoom ? '自室' : '共用室';
-    group.append(...locations.filter(location => location.privateRoom === privateRoom).map(({ name }) => new Option(name, name)));
-    return group;
-  })];
-  picker.replaceChildren(...groups);
-  picker.value = locations.some(location => location.name === session.scene.place) ? session.scene.place : '';
+    group.label = label;
+    group.append(...entries.map(({ name }) => new Option(name, name)));
+    return [group];
+  });
+  placePicker.replaceChildren(new Option('移動先を選択', ''), ...groups, new Option('＋ 新しい場所', '__new__'));
+  placePicker.value = locations.some(place => place.name === select('place').textContent) ? select('place').textContent : '';
+  newPlace.value = '';
+  toggleNewPlace();
   locationForm.querySelector('.dialog-error').textContent = '';
   locationDialog.showModal();
 });
@@ -357,12 +395,12 @@ locationForm.addEventListener('submit', event => {
   event.preventDefault();
   const status = locationForm.querySelector('.dialog-error');
   perform(async (active, post) => {
-    const saved = await post('location', { place: locationForm.elements.namedItem('place').value });
+    const saved = await post('location', { place: newPlace.disabled ? placePicker.value : newPlace.value });
     if (session !== active) return;
-    session = saved;
+    showSession(saved);
     locationDialog.close();
     render();
-  }, { status });
+  }, { status, message: '移動先を準備中…' });
 });
 
 select('history-button').addEventListener('click', () => {
@@ -370,7 +408,9 @@ select('history-button').addEventListener('click', () => {
     const entry = element('section', '', 'history-entry');
     entry.append(element('h3', `ターン ${index + 1} · ${turn.model}`));
     if (turn.model !== 'デモ応答') entry.append(turnVoice(turn));
-    entry.append(...turn.input.map(historyBlock), ...turn.blocks.filter(block => !block.playerAction).map(historyBlock));
+    const player = turn.blocks.filter(block => block.playerAction || block.playerInput);
+    const input = player.some(block => block.playerInput) ? player : turn.input;
+    entry.append(...input.map(historyBlock), ...turn.blocks.filter(block => !block.playerAction && !block.playerInput).map(historyBlock));
     return entry;
   });
   if (session.intro.length) {
@@ -408,6 +448,7 @@ createForm.addEventListener('submit', async event => {
 select('regenerate').addEventListener('click', () => perform(async (active, post) => {
   const result = await post('regenerate', {});
   if (session !== active) return;
+  updateWorld(result.world);
   candidate = result;
   candidateDialog.querySelector('.dialog-error').textContent = '';
   const content = select('candidate-content');
@@ -419,15 +460,20 @@ select('regenerate').addEventListener('click', () => perform(async (active, post
 select('accept').addEventListener('click', () => perform(async (active, post) => {
   const saved = await post('accept', { token: candidate.token });
   if (session !== active) return;
-  session = saved;
+  showSession(saved);
   candidateDialog.close();
   render();
 }, { status: candidateDialog.querySelector('.dialog-error') }));
 
-function updateThinkingOption() {
-  const name = select('model-picker').value;
-  select('thinking-option').hidden = !Object.hasOwn(thinkingModes, name);
-  select('model-thinking').checked = thinkingModes[name] === true;
+function updateModelOption() {
+  const id = select('model-picker').value;
+  const model = modelOptions.find(option => option.id === id);
+  select('thinking-option').hidden = !model?.thinking;
+  select('model-thinking').checked = model?.thinking && thinkingModes[id] === true;
+  const description = select('model-description');
+  description.replaceChildren();
+  if (model) description.append(element('p', model.note),
+    element('p', `参考価格（100万トークンあたり） 入力 $${model.input} ／ 出力 $${model.output}`));
 }
 
 async function loadModels() {
@@ -438,11 +484,14 @@ async function loadModels() {
   select('thinking-option').hidden = true;
   status.textContent = 'モデル設定を読み込み中…';
   try {
-    const { active, models, configured, thinkingModes: modes } = await request('/api/settings/models');
+    const { active, models, configured, thinkingModes: modes, mikado } = await request('/api/settings/models');
+    modelOptions = models;
     picker.replaceChildren(...models.map(({ id, name }) => new Option(name, id)));
     picker.value = active;
     thinkingModes = modes;
-    updateThinkingOption();
+    updateModelOption();
+    select('model-mikado').checked = mikado;
+    select('model-mikado').disabled = false;
     modelLabel(active, configured);
     status.textContent = configured ? '' : '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。';
     picker.disabled = submit.disabled = false;
@@ -455,21 +504,22 @@ select('model-button').addEventListener('click', () => {
   select('model-dialog').showModal();
   loadModels();
 });
-select('model-picker').addEventListener('change', updateThinkingOption);
+select('model-picker').addEventListener('change', updateModelOption);
 modelsForm.addEventListener('submit', async event => {
   event.preventDefault();
   const submit = modelsForm.querySelector('[type="submit"]');
   const picker = select('model-picker');
   const thinking = select('model-thinking');
-  submit.disabled = picker.disabled = thinking.disabled = true;
+  const mikado = select('model-mikado');
+  submit.disabled = picker.disabled = thinking.disabled = mikado.disabled = true;
   try {
-    const { active, configured } = await request('/api/settings/models', { model: picker.value, thinking: thinking.checked });
+    const { active, configured } = await request('/api/settings/models', { model: picker.value, thinking: thinking.checked, mikado: mikado.checked });
     modelLabel(active, configured);
     select('model-dialog').close();
   } catch (error) {
     select('model-status').textContent = error.message;
   } finally {
-    submit.disabled = picker.disabled = thinking.disabled = false;
+    submit.disabled = picker.disabled = thinking.disabled = mikado.disabled = false;
   }
 });
 

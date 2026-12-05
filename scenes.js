@@ -58,10 +58,14 @@ export function resumeScene(session, roster) {
 }
 
 const placeNames = [...aliases.keys()].sort((a, b) => b.length - a.length).map(RegExp.escape).join('|');
-const movement = new RegExp(`^(${placeNames})(?:へ|に)(?:着(?:いた|いて|く)|到着(?:した|する)|移動(?:した|する|し)?|移っ(?:た|てきた)|戻(?:った|る)|入(?:った|る)|行(?:った|く)|来た|向かった|変わ(?:った|る))(?=$|[、,])`, 'u');
+const travel = '(?:へ|に)(?:着(?:いた|いて|く)|到着(?:した|する)|移動(?:した|する|し)?|移っ(?:た|てきた)|戻(?:った|る)|入(?:った|る)|行(?:った|く)|来た|向かった|変わ(?:った|る))(?=$|[、,])';
+const movement = new RegExp(`^(${placeNames})${travel}`, 'u');
 const sceneCut = new RegExp(`^場面転換[:、]?(${placeNames})$`, 'u');
+const newMovement = new RegExp(`^([^、,:]{1,40}?)${travel}`, 'u');
+const newSceneCut = /^場面転換[:,、]([^、,:]{1,40})$/u;
+const relativePlace = /^(?:どこ(?:か)?|そこ(?:ら)?|ここ(?:ら)?|こちら|そちら|あちら|あっち|こっち|外|中|部屋|先|奥|手前|上|下|向こう|近く|実家|いつもの場所|別の場所)$/u;
 
-function movementIn(text, roster, protagonist) {
+function movementIn(text, roster, protagonist, allowNew) {
   const protagonistName = RegExp.escape(normalizePlace(protagonist));
   const actors = new RegExp(`^(?:(?:主人公|二人|三人|四人|一行|全員|皆|みんな|場面|場所|${protagonistName}(?:と[^はが、]+)?)[はがも]|[^はが、]+と${protagonistName}[はがも])`, 'u');
   let destination;
@@ -72,7 +76,17 @@ function movementIn(text, roster, protagonist) {
       if (action.startsWith(together)) { action = action.slice(together.length).replace(/^一緒に/u, ''); break; }
     }
     const match = action.match(sceneCut) ?? action.match(movement);
-    if (match) destination = locationFor(match[1]);
+    if (match) {
+      destination = locationFor(match[1]).name;
+    } else if (allowNew) {
+      const cut = action.match(newSceneCut);
+      const name = cut?.[1] ?? action.match(newMovement)?.[1];
+      const npcMoves = Object.values(roster).some(actor => actor.name !== protagonist
+        && new RegExp(`^${RegExp.escape(normalizePlace(actor.name))}[がはも]`, 'u').test(action));
+      if (name && (cut || (!npcMoves && !relativePlace.test(name)))) {
+        destination = name;
+      }
+    }
   }
   return destination;
 }
@@ -83,9 +97,10 @@ export function prepareScene(scene, input, roster, protagonist) {
   const departed = new Set();
   for (const part of input) {
     const completedAction = !/[、,。.!！？?\n]/u.test(part.text.trim().replace(/[。！!]+$/u, ''));
-    const destination = part.kind === 'narration' || completedAction ? movementIn(part.text, roster, protagonist) : undefined;
+    const destination = part.kind === 'narration' || completedAction
+      ? movementIn(part.text, roster, protagonist, part.kind === 'narration') : undefined;
     if (destination) {
-      next.place = destination.name;
+      next.place = destination;
       // A plain completed movement also works as an action without asterisks.
       if (part.kind === 'speech') { part.kind = 'narration'; delete part.speaker; }
     }

@@ -127,6 +127,9 @@ h1 { font-weight: 650; letter-spacing: .06em; }
   animation: portrait-in .18s ease-out;
   transition: opacity .22s, filter .22s;
 }
+.cast-slot .cast-portrait[data-generated] {
+  width: 106%; object-position: center; mask-image: radial-gradient(ellipse 60% 62% at 50% 51%, #000 62%, transparent 100%);
+}
 @keyframes portrait-in { from { opacity: .25; } }
 .cast-row.has-speaker .cast-slot[data-speaking="false"] .cast-portrait {
   opacity: .76;
@@ -175,7 +178,7 @@ dialog::backdrop { background: #080c10bb; }
 .dialog-heading h2 { font-size: 21px; }
 .dialog-heading button { font-size: 21px; min-width: 39px; padding: 0; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
-.fields input, .fields select, .fields textarea, .settings-label select { margin-top: 6px; }
+.fields input, .fields select, .fields textarea, .settings-label select, .settings-label input { margin-top: 6px; }
 .dialogue-examples { margin-top: 16px; }
 .dialogue-examples summary { cursor: pointer; }
 .dialogue-examples dl { margin: 10px 0 0; }
@@ -187,10 +190,13 @@ dialog::backdrop { background: #080c10bb; }
 .settings-label, .settings-status { color: var(--muted); }
 .settings-status { font-size: 13px; margin: 8px 0 12px; }
 .settings-status:empty { display: none; }
-#thinking-option { margin-top: 14px; }
+#thinking-option, #mikado-option, #new-place-option { margin-top: 14px; }
 .thinking-toggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
 .thinking-toggle input { width: auto; margin: 0; accent-color: var(--gold); }
-#thinking-help { color: var(--muted); font-size: 12px; margin: 5px 0 0 23px; }
+#thinking-help, #mikado-help, #location-help { color: var(--muted); font-size: 12px; margin: 5px 0 0; }
+#thinking-help, #mikado-help { margin-left: 23px; }
+.model-description { color: var(--muted); font-size: 13px; margin-top: 8px; }
+.model-description p + p { margin-top: 5px; }
 .profile-heading { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
 .profile-heading label { flex: 1; min-width: 0; }
 #profile-portrait { width: 60px; height: 76px; object-position: center 8%; object-fit: cover; background: #12181a; border-radius: 5px; }

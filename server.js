@@ -5,14 +5,19 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { characterProfile, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
-import { deepInfraModels } from './deepinfra.js';
+import { deepInfraModel, deepInfraModels } from './deepinfra.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
+import intro from './intro.json' with { type: 'json' };
 import { locationFor, locations, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
-import { generateReply, initialBlocks, opening, parseInput } from './story.js';
+import { generateReply, opening, parseInput } from './story.js';
+import { createWorldAssets, newCharacterNames } from './world-assets.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const portraits = resolve(root, 'data/portraits');
-const sourceCast = await loadCast(portraits);
+const sourceCast = { ...await loadCast(portraits) };
+for (const block of intro) {
+  if (block.speaker) sourceCast[block.speaker] ??= { name: block.name, world: '八星剣' };
+}
 const dbPath = resolve(process.env.NOCTALITH_DB || resolve(root, 'data/noctalith.sqlite'));
 const apiKey = process.env.DEEPINFRA_API_KEY?.trim();
 const configured = Boolean(apiKey);
@@ -30,6 +35,8 @@ db.exec(`
     value TEXT NOT NULL
   );
 `);
+const assets = createWorldAssets(db, apiKey);
+for (const character of assets.list('character')) sourceCast[character.id] = character;
 
 const get = db.prepare('SELECT * FROM sessions WHERE id = ?');
 const insert = db.prepare('INSERT OR IGNORE INTO sessions (id, state) VALUES (?, ?)');
@@ -37,8 +44,8 @@ const update = db.prepare('UPDATE sessions SET state = ?, revision = revision + 
 const list = db.prepare('SELECT * FROM sessions');
 const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-const putModelAndThinking = db.prepare(`
-  INSERT INTO settings (key, value) VALUES ('deepinfra:model', ?), (?, ?)
+const putModelSettings = db.prepare(`
+  INSERT INTO settings (key, value) VALUES ('deepinfra:model', ?), (?, ?), ('deepinfra:mikado', ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `);
 const generating = new Set();
@@ -54,17 +61,21 @@ function modelName() {
 }
 
 function thinkingFor(model) {
-  return setting('deepinfra:thinking:' + model, false) === true;
+  return deepInfraModel(model)?.thinking === true && setting('deepinfra:thinking:' + model, false) === true;
 }
 
-const cast = Object.fromEntries(Object.entries(sourceCast).map(([id, character]) => [id, {
-  ...character, profile: { ...characterProfile(character), ...setting('character:' + id, {}) },
-}]));
+function mikadoEnabled() {
+  return setting('deepinfra:mikado', true);
+}
+
+function withProfile(id, character) {
+  return { ...character, profile: { ...characterProfile(character), ...setting('character:' + id, {}) } };
+}
+const cast = Object.fromEntries(Object.entries(sourceCast).map(([id, character]) => [id, withProfile(id, character)]));
 
 function newSession(id, title, protagonist, scene, intro = []) {
   return { id, title, protagonist, scene: sceneWithParticipants(scene, cast), intro, turns: [], cursor: 0, updatedAt: new Date().toISOString() };
 }
-insert.run('dawn', JSON.stringify(newSession('dawn', '夜明けの書庫', cast.protagonist.name, opening, initialBlocks)));
 db.prepare(`
   UPDATE sessions
   SET state = json_set(state, '$.protagonist', ?), revision = revision + 1
@@ -91,6 +102,24 @@ function store(previous, next, touch = true) {
   }
   return { ...state, revision: previous.revision + 1 };
 }
+
+function seedPrologue() {
+  const row = get.get('dawn');
+  const scene = { ...opening, place: 'ミカドの自室', time: '朝', companion: null, participants: [] };
+  const prologue = id => newSession(id, 'オルタパレスの翌朝', cast.protagonist.name, scene, intro);
+  if (!row) {
+    insert.run('dawn', JSON.stringify(prologue('dawn')));
+    return;
+  }
+  const session = load(row);
+  if (session.intro[0]?.text === intro[0].text) return;
+  if (!session.turns.length && !session.awaitingReply && session.scene.place === opening.place && session.cursor === 0) {
+    store(session, prologue('dawn'));
+  } else {
+    insert.run('palace', JSON.stringify(prologue('palace')));
+  }
+}
+seedPrologue();
 
 function field(value, name, max = 80) {
   if (typeof value !== 'string' || !value.trim() || value.length > max) {
@@ -139,17 +168,38 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+async function placeAsset(place, detail) {
+  return locationFor(place) ?? await assets.ensure('place', place, { detail });
+}
+
 async function makeTurn(session, history, raw, sceneBefore) {
   if (!configured) throw new RequestError(503, '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。');
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
-  const { scene, addressed, departed } = prepareScene(sceneBefore, input, cast, session.protagonist);
   const model = modelName();
+  const newPeople = newCharacterNames(input, cast, session.protagonist);
+  const detail = input.filter(block => block.kind === 'narration').map(block => block.text).join(' ').slice(0, 450);
+  const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), cast, session.protagonist);
+  const characters = await Promise.all(newPeople.map(name => assets.ensure('character', name, {
+    model, place: tentative.scene.place, protagonist: session.protagonist, detail,
+  })));
+  for (const character of characters) {
+    sourceCast[character.id] = character;
+    cast[character.id] = withProfile(character.id, character);
+  }
+  const { scene, addressed, departed } = prepareScene(sceneBefore, input, cast, session.protagonist);
+  const background = scene.place !== sceneBefore.place ? placeAsset(scene.place, detail) : null;
   let reply;
   try {
-    reply = await generateReply({ ...session, scene }, history, input, {
-      cast, sourceCast, model, thinking: thinkingFor(model), apiKey, addressed, departed,
-    });
+    const [generated, place] = await Promise.all([
+      generateReply({ ...session, scene }, history, input, {
+        cast, sourceCast, model, thinking: thinkingFor(model), apiKey, addressed, departed,
+        speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
+      }),
+      background,
+    ]);
+    reply = generated;
+    if (place) scene.place = place.name;
   } catch (error) {
     throw new RequestError(502, error.message);
   }
@@ -164,15 +214,18 @@ async function makeTurn(session, history, raw, sceneBefore) {
 async function modelsSettings(req, res) {
   if (req.method === 'GET') {
     const thinkingModes = Object.fromEntries(deepInfraModels.map(({ id }) => [id, thinkingFor(id)]));
-    return json(res, 200, { active: modelName(), models: deepInfraModels, configured, thinkingModes });
+    return json(res, 200, { active: modelName(), models: deepInfraModels, configured, thinkingModes, mikado: mikadoEnabled() });
   }
   if (req.method !== 'POST') throw new RequestError(405, 'この操作は利用できません。');
-  const { model, thinking } = await body(req);
-  if (!deepInfraModels.some(({ id }) => id === model)) throw new RequestError(400, 'DeepInfra のモデルを一覧から選んでください。');
+  const { model, thinking, mikado } = await body(req);
+  const option = deepInfraModel(model);
+  if (!option) throw new RequestError(400, 'DeepInfra のモデルを一覧から選んでください。');
   if (thinking !== undefined && typeof thinking !== 'boolean') throw new RequestError(400, '思考モードの設定が不正です。');
-  const mode = thinking ?? thinkingFor(model);
-  putModelAndThinking.run(JSON.stringify(model), 'deepinfra:thinking:' + model, JSON.stringify(mode));
-  return json(res, 200, { active: model, thinking: mode, configured });
+  if (mikado !== undefined && typeof mikado !== 'boolean') throw new RequestError(400, 'ミカドの自動会話設定が不正です。');
+  const mode = option.thinking && (thinking ?? thinkingFor(model));
+  const automatic = mikado ?? mikadoEnabled();
+  putModelSettings.run(JSON.stringify(model), 'deepinfra:thinking:' + model, JSON.stringify(mode), JSON.stringify(automatic));
+  return json(res, 200, { active: model, thinking: mode, configured, mikado: automatic });
 }
 
 async function characterSettings(req, res, id) {
@@ -209,13 +262,21 @@ const files = new Map([
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ...locations.map(({ image }) => [image, [image.slice(1), 'image/webp']]),
 ]);
-const portraitFiles = new Map(Object.values(cast).filter(character => character.portrait).map(character =>
+const portraitFiles = new Map(Object.values(cast).filter(character => character.portrait && character.ref).map(character =>
   [character.portrait, resolve(portraits, character.ref + '.png')]
 ));
-const publicCast = Object.fromEntries(Object.entries(cast).map(([id, { name, portrait, world }]) =>
-  [id, { name, portrait, world }]
-));
 const publicLocations = locations.map(({ name, image, owner }) => ({ name, image, privateRoom: Boolean(owner) }));
+
+function worldCatalogue() {
+  const roster = Object.fromEntries(Object.entries(cast).map(([id, { name, portrait, world, generated }]) =>
+    [id, { name, portrait, world, generated }]
+  ));
+  return { cast: roster, locations: [...publicLocations, ...assets.list('place')] };
+}
+
+function sendSession(res, status, session) {
+  return json(res, status, { ...session, world: worldCatalogue() });
+}
 
 const server = createServer(async (req, res) => {
   try {
@@ -223,6 +284,13 @@ const server = createServer(async (req, res) => {
     if (path === '/api/settings/models') return await modelsSettings(req, res);
     const characterPath = path.match(/^\/api\/characters\/([a-zA-Z0-9]+)$/);
     if (characterPath) return await characterSettings(req, res, characterPath[1]);
+    const generatedImage = path.match(/^\/generated\/([nl][a-f0-9]{24})$/u);
+    if (req.method === 'GET' && generatedImage) {
+      const asset = assets.imageFor(generatedImage[1]);
+      if (!asset) throw new RequestError(404, '生成画像が見つかりません。');
+      res.writeHead(200, { 'Content-Type': asset.mime, 'Cache-Control': 'private, max-age=31536000, immutable' });
+      return res.end(asset.image);
+    }
     const file = files.get(path);
     if (req.method === 'GET' && file) {
       const data = await readFile(resolve(root, 'public', file[0]));
@@ -241,11 +309,12 @@ const server = createServer(async (req, res) => {
           const { id, title, protagonist, scene, updatedAt } = load(row);
           return { id, title, protagonist, scene, updatedAt };
         }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        return json(res, 200, { sessions, model: modelName(), configured, cast: publicCast, locations: publicLocations });
+        return json(res, 200, { sessions, model: modelName(), configured, ...worldCatalogue() });
       }
       if (req.method === 'POST') {
         const data = await body(req);
         const session = newSession(randomUUID(), field(data.title, 'タイトル'), field(data.protagonist, '主人公'), sceneFrom(data.scene));
+        session.scene.place = (await placeAsset(session.scene.place)).name;
         insert.run(session.id, JSON.stringify(session));
         return json(res, 201, { ...session, revision: 0 });
       }
@@ -256,7 +325,7 @@ const server = createServer(async (req, res) => {
     const row = get.get(id);
     if (!row) throw new RequestError(404, 'シナリオが見つかりません。');
     const session = load(row);
-    if (req.method === 'GET' && !action) return json(res, 200, session);
+    if (req.method === 'GET' && !action) return sendSession(res, 200, session);
     if (req.method !== 'POST' || !action) throw new RequestError(405, 'この操作は利用できません。');
     const data = await body(req);
     if (generating.has(id) || data.revision !== session.revision) {
@@ -273,12 +342,17 @@ const server = createServer(async (req, res) => {
       return json(res, 200, store(session, { ...session, cursor: data.cursor }, false));
     }
     if (action === 'location') {
-      const location = locationFor(field(data.place, '場所'));
-      if (!location) throw new RequestError(400, '場所を一覧から選んでください。');
-      if (location.name === session.scene.place) return json(res, 200, session);
-      const moved = store(session, { ...session, scene: { ...session.scene, place: location.name }, cursor: 0, awaitingReply: true });
-      pending.delete(id);
-      return json(res, 200, moved);
+      const name = field(data.place, '場所');
+      generating.add(id);
+      try {
+        const location = await placeAsset(name);
+        if (location.name === session.scene.place) return sendSession(res, 200, session);
+        const moved = store(session, { ...session, scene: { ...session.scene, place: location.name }, cursor: 0, awaitingReply: true });
+        pending.delete(id);
+        return sendSession(res, 200, moved);
+      } finally {
+        generating.delete(id);
+      }
     }
     if (action === 'accept') {
       const candidate = pending.get(id);
@@ -287,7 +361,7 @@ const server = createServer(async (req, res) => {
       }
       const saved = store(session, { ...session, turns: [...turns.slice(0, -1), candidate.turn], scene: candidate.turn.scene, cursor: 0, awaitingReply: false });
       pending.delete(id);
-      return json(res, 200, saved);
+      return sendSession(res, 200, saved);
     }
 
     generating.add(id);
@@ -297,13 +371,13 @@ const server = createServer(async (req, res) => {
         const turn = await makeTurn(session, turns, data.raw, session.scene);
         const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0, awaitingReply: false });
         pending.delete(id);
-        return json(res, 201, saved);
+        return sendSession(res, 201, saved);
       }
       if (!previous || session.awaitingReply) throw new RequestError(400, '再生成できる返信がありません。');
       const turn = await makeTurn(session, turns.slice(0, -1), previous.raw, previous.sceneBefore ?? session.scene);
       const token = randomUUID();
       pending.set(id, { token, turn, revision: session.revision });
-      return json(res, 200, { token, turn });
+      return json(res, 200, { token, turn, world: worldCatalogue() });
     } finally {
       generating.delete(id);
     }

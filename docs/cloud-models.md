@@ -8,8 +8,12 @@
 | --- | --- | --- |
 | DeepSeek V4.1 Flash（初期設定） | `deepseek-ai/DeepSeek-V4.1-Flash` | $0.14 / $0.42 |
 | DeepSeek V4 Pro | `deepseek-ai/DeepSeek-V4-Pro` | $1.30 / $2.60 |
+| DeepSeek V3.2 | `deepseek-ai/DeepSeek-V3.2` | $0.26 / $0.38 |
+| Qwen3 235B Instruct | `Qwen/Qwen3-235B-A22B-Instruct-2507` | $0.09 / $0.55 |
+| Mistral Small 3.2 | `mistralai/Mistral-Small-3.2-24B-Instruct-2506` | $0.075 / $0.20 |
+| Kimi K2.6 | `moonshotai/Kimi-K2.6` | $0.75 / $3.50 |
 
-表は標準料金かつキャッシュ割引なしでの参考価格です。入力3,000・出力450トークン、1ドル155円なら、生成1回で Flash は約0.09円、Pro は約0.79円です。Thinking や再生成で使用トークンが増えると料金も増えます。最新の価格は DeepInfra のモデルページで確認してください。[Flash](https://deepinfra.com/deepseek-ai/DeepSeek-V4.1-Flash) · [Pro](https://deepinfra.com/deepseek-ai/DeepSeek-V4-Pro) · [参照したモデルカタログ](https://github.com/anomalyco/models.dev/tree/dev/providers/deepinfra/models/deepseek-ai)
+表は標準料金かつキャッシュ割引なしでの参考価格です。入力3,000・出力450トークン、1ドル155円なら、生成1回で Flash は約0.09円、Pro は約0.79円です。Thinking や再生成で使用トークンが増えると料金も増えます。新規キャラの設定や画像の生成には別の API リクエストが発生します。最新の価格は DeepInfra のモデルページで確認してください。[DeepInfra モデル一覧](https://deepinfra.com/models) · [参照したカタログ](https://github.com/anomalyco/models.dev/tree/dev/providers/deepinfra/models)
 
 ## DeepSeek 以外の比較候補
 

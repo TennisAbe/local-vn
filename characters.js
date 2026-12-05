@@ -4,6 +4,20 @@ import { join } from 'node:path';
 export const PROTAGONIST = 'protagonist';
 export const DEFAULT_COMPANION = 'shuka';
 
+const namedEntrance = /^(?:そこに|そこへ|それから|そして|すると|その時|突然)*(?:[、,]\s*)?(?<name>(?:謎の|見知らぬ|知らない|怪しい|一人の|旅の)?[\p{Script=Katakana}\p{Script=Han}A-Za-z\p{N}・ー]{2,25})(?:が|は)\s*(?:[^\p{P}\n]{1,20}(?:から|に|へ|を開けて))?(?:現れ(?:た|る)|姿を(?:現した|見せた)|登場(?:した|する)|入って(?:きた|来た|くる)|入室した|やって(?:きた|来た|くる)|来た)(?=$|[、,\s]|ので|けれど)/u;
+
+export function entranceName(text) {
+  const line = text.normalize('NFKC').trim();
+  return line.match(/^新キャラ:\s*([\p{L}\p{N}・ー]{1,30})$/u)?.[1] ?? line.match(namedEntrance)?.groups.name;
+}
+
+export function* entranceNames(narration) {
+  for (const match of narration.normalize('NFKC').replace(/「[^」]*」|『[^』]*』/gu, '□').matchAll(/[^。.!?\n]+/gu)) {
+    const name = entranceName(match[0]);
+    if (name) yield { name, index: match.index };
+  }
+}
+
 export const profileFields = {
   pronoun: { label: '一人称', max: 40, context: 40 },
   address: { label: '主人公の呼び方', max: 60, context: 60 },
@@ -128,6 +142,14 @@ export function* characterCues(scene, input, roster = cast, { allowSpeaking = tr
       ...(allowSpeaking ? Array.from(narration.matchAll(speech), match => ({ id, action: 'speak', index: match.index })) : []),
       ...Array.from(narration.matchAll(departure), match => ({ id, action: 'leave', index: match.index })),
     ]);
+    if (allowSpeaking) {
+      for (const { name, index } of entranceNames(narration)) {
+        const actor = names.find(person => person.name === name);
+        if (actor && !cues.some(cue => cue.id === actor.id && cue.action === 'enter')) {
+          cues.push({ id: actor.id, action: 'enter', index });
+        }
+      }
+    }
     cues.sort((left, right) => left.index - right.index);
     for (const { id, action } of cues) yield { id, action };
   }

@@ -1,4 +1,4 @@
-import { cast, characterCues, DEFAULT_COMPANION } from './characters.js';
+import { cast, characterCues, DEFAULT_COMPANION, PROTAGONIST } from './characters.js';
 
 const normalize = value => typeof value === 'string' ? value.normalize('NFKC').trim().toLowerCase() : '';
 const speechKinds = new Set(['speech', 'dialogue', '台詞', 'セリフ']);
@@ -14,7 +14,7 @@ export function resolveSpeaker(value, participants, roster) {
   return exactId ?? (names.length === 1 ? names[0] : undefined);
 }
 
-function readBlock(block, present, roster, index) {
+function readBlock(block, present, roster, index, allowProtagonist) {
   const content = block?.text ?? block?.content;
   const text = typeof content === 'string' ? content.trim() : '';
   const position = `返信の${index + 1}ブロック目`;
@@ -30,8 +30,9 @@ function readBlock(block, present, roster, index) {
   if (!speechKinds.has(kind) && !(kindValue == null && (hasLabel || named))) {
     throw new ReplyFormatError(`${position}の kind は speech または narration にしてください。`);
   }
-  const speaker = hasLabel ? resolveSpeaker(label, present, roster)
-    : named ? (present.includes(named) ? named : undefined) : present.length === 1 ? present[0] : undefined;
+  const allowed = allowProtagonist ? [...present, PROTAGONIST] : present;
+  const speaker = hasLabel ? resolveSpeaker(label, allowed, roster)
+    : named ? (allowed.includes(named) ? named : undefined) : present.length === 1 ? present[0] : undefined;
   if (!speaker || (named && named !== speaker)) {
     throw new ReplyFormatError(`${position}の話者を確認できません。台詞の speaker は発言時にその場にいる人物の ID を指定してください。`);
   }
@@ -39,7 +40,7 @@ function readBlock(block, present, roster, index) {
 }
 
 export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster = cast, maxBlocks = 8,
-  { partial = false, visitors = [], scene } = {}) {
+  { partial = false, visitors = [], scene, allowProtagonist = false } = {}) {
   if (!Array.isArray(reply?.blocks) || !reply.blocks.length || (!partial && reply.blocks.length > maxBlocks)) {
     throw new ReplyFormatError(`返信の blocks を1〜${maxBlocks}件にしてください。`);
   }
@@ -51,7 +52,7 @@ export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster
   for (const [index, item] of reply.blocks.slice(0, maxBlocks).entries()) {
     let block;
     try {
-      block = readBlock(item, present, roster, index);
+      block = readBlock(item, present, roster, index, allowProtagonist);
     } catch (error) {
       if (!partial || !(error instanceof ReplyFormatError)) throw error;
       failure ??= error;

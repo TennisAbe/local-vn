@@ -1,4 +1,4 @@
-import { cast, characterProfile, characterPrompt, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
+import { cast, characterProfile, characterPrompt, DEFAULT_COMPANION, dialogueCheck, entranceName, PROTAGONIST } from './characters.js';
 import { parseDeepInfraAnswer, readDeepInfraUsage, requestDeepInfra } from './deepinfra.js';
 import { selectDialogueExamples } from './dialogue-examples.js';
 import { ReplyFormatError, resolveSpeaker, validateBlocks } from './reply-blocks.js';
@@ -23,6 +23,8 @@ export function parseInput(raw) {
   const segments = [];
   let position = 0;
   const append = (kind, text) => {
+    if (kind === 'speech' && !/[。.!?！？\n]/u.test(text.trim().replace(/[。.!！]+$/u, ''))
+      && entranceName(text.replace(/[。.!！\s]+$/u, ''))) kind = 'narration';
     if (text.trim()) segments.push({ kind, text, ...(kind === 'speech' && { speaker: 'protagonist' }) });
   };
   // A double delimiter opens only if a closing double delimiter follows the action.
@@ -45,12 +47,24 @@ function blockKey({ kind, text }) {
   return kind + ':' + normalizeText(text);
 }
 
+function playerBlocks(input, polished, check) {
+  let index = 0;
+  return input.map(({ kind, text, speaker }) => {
+    if (kind === 'narration') return { kind, text: text.trim(), playerAction: true };
+    const line = Array.isArray(polished) ? polished[index++] : undefined;
+    const valid = typeof line === 'string' && line.trim() && line.length <= text.length * 2 + 12
+      && !/[\r\n]/u.test(line) && !check?.(line);
+    return { kind, speaker, text: valid ? line.trim() : text.trim(), playerInput: true };
+  });
+}
+
 export async function generateReply(session, turns, input, config) {
   const roster = config.cast ?? cast;
   const scene = sceneWithParticipants(session.scene, roster);
   const { companion: speaker, participants } = scene;
   const addressed = config.addressed ?? [];
   const protagonist = session.protagonist ?? cast.protagonist.name;
+  const speakAsMikado = config.speakAsMikado === true;
   const visitors = sceneVisitors(scene, turns, input, roster, config.departed);
   const checks = new Map([...participants, ...visitors].map(id => [id, dialogueCheck(roster[id], protagonist)]));
   const recent = turns.slice(-3).filter(turn => {
@@ -62,7 +76,9 @@ export async function generateReply(session, turns, input, config) {
   const history = recent.flatMap(turn => {
     const blocks = turn.blocks.filter(block => {
       const key = blockKey(block);
-      if (block.kind === 'speech' && block.speaker && !participants.includes(block.speaker)) return false;
+      if (block.playerAction || block.playerInput) return false;
+      if (block.kind === 'speech' && block.speaker && !participants.includes(block.speaker)
+        && !(speakAsMikado && block.speaker === PROTAGONIST)) return false;
       if (block.kind === 'narration' && turn.scene?.place && turn.scene.place !== scene.place) return false;
       const check = checks.get(block.speaker ?? turn.scene?.companion ?? speaker);
       if (seen.has(key) || protagonistText.has(normalizeText(block.text)) || (block.kind === 'speech' && check?.(block.text))) return false;
@@ -77,11 +93,16 @@ export async function generateReply(session, turns, input, config) {
   });
   const protagonistCharacter = Object.values(roster).find(person => person.name === protagonist);
   const protagonistContext = protagonistCharacter ? characterPrompt(protagonistCharacter).slice(0, 340) : '';
+  const mikadoCheck = speakAsMikado && protagonistCharacter ? dialogueCheck(protagonistCharacter, protagonist) : null;
+  const mikadoExamples = mikadoCheck ? selectDialogueExamples(PROTAGONIST, protagonistCharacter,
+    config.sourceCast?.[PROTAGONIST], protagonist, input).slice(0, 2) : [];
   const actions = input.filter(part => part.kind === 'narration')
     .map(({ text }) => ({ kind: 'narration', text: text.trim(), playerAction: true }));
   const exampleSpeaker = speaker ?? visitors[0];
-  const example = { blocks: [exampleSpeaker
-    ? { kind: 'speech', speaker: exampleSpeaker, text: '台詞' } : { kind: 'narration', text: '地の文' }] };
+  const example = {
+    ...(speakAsMikado && input.some(block => block.kind === 'speech') && { playerLines: ['整えたミカドの台詞'] }),
+    blocks: [exampleSpeaker ? { kind: 'speech', speaker: exampleSpeaker, text: '台詞' } : { kind: 'narration', text: '地の文' }],
+  };
   const actorList = participants.map(id => `${id}（${roster[id].name}）`).join('、') || 'なし';
   const entranceRule = visitors.length ? `新しい話者を加える場合のみ、${visitors.join('、')} のいずれかの ID で entrance を付けてください。` : 'entrance は省略してください。';
   const references = new Map();
@@ -94,6 +115,8 @@ export async function generateReply(session, turns, input, config) {
   });
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
+    ...(!turns.length && session.intro?.[0]?.place ? ['プロローグ（すでに起きた出来事。前日の描写を繰り返さない）:\n'
+      + session.intro.map(block => block.name ? `${block.name}「${block.text}」` : block.text).join('\n')] : []),
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene }),
     ...((session.awaitingReply || (turns.at(-1)?.scene?.place && turns.at(-1).scene.place !== scene.place))
       ? [`場面は「${scene.place}」へ移動済みです。過去の会話は経緯として参照し、前の場所やその場にいない人物に戻さないでください。`] : []),
@@ -105,14 +128,19 @@ export async function generateReply(session, turns, input, config) {
     ...(visitors.length ? ['自然に入室できる事情があるときだけ、次の候補から一人を加えても構いません。候補が入る場合は JSON に entrance を追加し、speaker に候補の話者 ID、text に本人の名前を含む短い登場の描写を書きます。登場しない場合は entrance を省略してください。候補以外を増やさないでください。候補: ' + JSON.stringify(visitors.map(id => ({ id, name: roster[id].name, profile: characterPrompt(roster[id]).slice(0, 540) })))]
       : ['今回は新しい人物を登場させないでください。']),
     'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
-    ...(protagonistContext ? ['主人公のプロフィール（背景の資料）:\n' + protagonistContext] : []),
+    ...(protagonistContext ? ['主人公のプロフィール:\n' + protagonistContext] : []),
+    ...(mikadoExamples.length ? ['ミカドの口調例（文面を転載せず、今回の文脈に合わせる）: ' + JSON.stringify(mikadoExamples)] : []),
     '台詞での誘いや提案には、会話相手自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
     '入力の地の文は、プレイヤーが場面に置いた人物の行動や出来事です。完了した出来事は、過去の返答と違っていても、今回起きた事実として受け取ってください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
-    '過去の会話や最後の user の言葉を転載しないでください。主人公が何を言い、どう動き、どう感じたかはユーザーの入力を越えて決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
+    '過去の会話を転載しないでください。入力にない主人公の行動や内心を地の文で決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
+    ...(speakAsMikado ? [
+      'playerLines は、最後の user の speech だけを原順序でミカドらしく整えた文字列の配列です。speech ごとに1件。元の意味・相手・質問・提案を守り、足さなくてよい台詞は元のままにしてください。地の文は含めません。',
+      'blocks は相手の返答から書き、相手が話したあと、ミカドの短い自然な受け答えを1回だけ speaker=protagonist で入れてください。聞き返し、ツッコミ、相づちなどで今の話題を深めてください。ミカドに新しい約束や重要な決断はさせません。その後、自然なら相手が一言返します。会話相手がいなければミカドの自動返答も不要です。playerLines は再掲しません。',
+    ] : ['最後の user の言葉を転載しないでください。主人公の台詞は含めません。']),
     '台詞には、声に出して自然な口語を使ってください。直前の言葉への一言が先です。キャラや場面に合うところで、即答、聞き返し、ツッコミ、言い直しを使い、本音が漏れるタイミングでも人物らしさを出してください。驚きや勢いは「！」、聞き返しや戸惑いは「？」など、声が変わるところに使い、静かに返す人物の間や短さも大切にしてください。',
     '誰が誰に何を頼み、何を望むかが伝わるようにしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。自然なやり取りを文量より優先してください。台詞は短い発話を軸に、地の文はその場の表情や仕草で会話の間を作ってください。',
-    '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。JSON の blocks に台詞（kind=speech）と三人称の地の文（kind=narration）を入れます。各ブロックには kind と text、台詞には話者の ID を speaker に必ず指定してください。主人公の台詞は含めません。',
+    '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。JSON の blocks に台詞（kind=speech）と三人称の地の文（kind=narration）を入れます。各ブロックには kind と text、台詞には話者の ID を speaker に必ず指定してください。',
     ...(actions.length ? ['入力された地の文はアプリが先に表示します。blocks には書かれた行動が起きた瞬間の表情や息づかいなど、会話相手の新しい反応とその直後の続きを書いてください。入力文を繰り返したり、成立済みの出来事をもう一度起こそうとしたりしないでください。'] : []),
     '最終回答は JSON オブジェクト1個だけです。サンプルをそのまま書かず、今回の内容を記入してください。形式例：' + JSON.stringify(example),
   ];
@@ -155,7 +183,7 @@ export async function generateReply(session, turns, input, config) {
         }
       }
       requested = validateBlocks(reply, arrival ? [...participants, arrival.arrival] : participants, roster,
-        8 - Number(Boolean(arrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene });
+        8 - Number(Boolean(arrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene, allowProtagonist: speakAsMikado });
     } catch (error) {
       if (error instanceof ReplyFormatError) {
         failure = '話者や発言形式を確認できる返信を作れませんでした。入力は残っています。';
@@ -172,13 +200,25 @@ export async function generateReply(session, turns, input, config) {
       instructions.push(failure + ' 既出の文を使わないか、entrance を省略してください。');
       continue;
     }
+    const player = speakAsMikado ? playerBlocks(input, reply.playerLines, mikadoCheck) : actions;
+    const playerText = new Set(player.map(block => normalizeText(block.text)));
+    let npcSpoke = false;
+    let mikadoSpoke = false;
     const blocks = requested.filter(block => {
       const text = normalizeText(block.text);
-      return (!arrival || blockKey(block) !== blockKey(arrival))
-        && !seen.has(blockKey(block)) && !protagonistText.has(text)
-        && (block.kind !== 'speech' || !references.get(block.speaker)?.has(text));
+      if ((arrival && blockKey(block) === blockKey(arrival)) || seen.has(blockKey(block))
+        || protagonistText.has(text) || playerText.has(text) || references.get(block.speaker)?.has(text)) return false;
+      if (block.kind === 'speech') {
+        if (block.speaker === PROTAGONIST) {
+          if (!npcSpoke || mikadoSpoke || mikadoCheck?.(block.text)) return false;
+          mikadoSpoke = true;
+        } else {
+          npcSpoke = true;
+        }
+      }
+      return true;
     });
-    const speeches = blocks.filter(block => block.kind === 'speech');
+    const speeches = blocks.filter(block => block.kind === 'speech' && block.speaker !== PROTAGONIST);
     if (!arrival && !blocks.some(block => block.arrival) && speeches.some(block => !participants.includes(block.speaker))) {
       failure = '新しい登場描写を確認できませんでした。';
       instructions.push(failure + ' 話者を増やす場合は、先に新しい人物が到着する場面を書いてください。');
@@ -205,7 +245,7 @@ export async function generateReply(session, turns, input, config) {
       });
       return { model: config.model, thinking, ...(voices.length === 1 && { characterVoice: voices[0] }),
         ...(voices.length > 1 && { characterVoices: voices }), ...(usage && { usage }),
-        blocks: [...actions, ...(arrival ? [arrival] : []), ...blocks] };
+        blocks: [...player, ...(arrival ? [arrival] : []), ...blocks] };
     }
     failure = '過去の返信、主人公の言葉、または台詞例の繰り返しが続いたため、保存しませんでした。';
     instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');

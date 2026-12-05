@@ -85,9 +85,14 @@
     <form id="model-form">
       <div class="dialog-heading"><h2 id="model-title">DeepInfra モデル選択</h2><button data-close type="button" aria-label="閉じる">×</button></div>
       <label class="settings-label">使用するモデル<select id="model-picker" name="model" disabled></select></label>
+      <div id="model-description" class="model-description" aria-live="polite"></div>
       <div id="thinking-option" hidden>
         <label class="thinking-toggle"><input id="model-thinking" type="checkbox" aria-describedby="thinking-help"> Thinking（思考モード）</label>
         <p id="thinking-help">オンにすると返答に時間がかかる場合があります。</p>
+      </div>
+      <div id="mikado-option">
+        <label class="thinking-toggle"><input id="model-mikado" type="checkbox" aria-describedby="mikado-help" disabled> ミカドの自動会話</label>
+        <p id="mikado-help">入力した台詞を整え、相手の返答にミカドが一言返します。</p>
       </div>
       <p id="model-status" class="settings-status" role="status"></p>
       <div class="dialog-actions">
@@ -142,6 +147,10 @@
     <form id="location-form">
       <div class="dialog-heading"><h2 id="location-title">場所を変更</h2><button data-close type="button" aria-label="閉じる">×</button></div>
       <label class="settings-label">移動先<select name="place" required></select></label>
+      <div id="new-place-option" hidden>
+        <label class="settings-label">新しい場所の名前<input name="newPlace" maxlength="80" aria-describedby="location-help"></label>
+        <p id="location-help">初回の移動時に背景を生成します。</p>
+      </div>
       <p class="dialog-error" role="status"></p>
       <div class="dialog-actions"><button type="submit" class="primary">移動する</button></div>
     </form>
