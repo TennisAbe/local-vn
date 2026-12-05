@@ -1,5 +1,5 @@
 import { cast, characterProfile, characterPrompt, companionFor, DEFAULT_COMPANION, dialogueCheck } from './characters.js';
-import { parseDeepSeekAnswer, readDeepSeekUsage, requestDeepSeek } from './deepseek.js';
+import { parseDeepInfraAnswer, readDeepInfraUsage, requestDeepInfra } from './deepinfra.js';
 import { selectDialogueExamples } from './dialogue-examples.js';
 
 export const opening = {
@@ -115,7 +115,7 @@ export async function generateReply(session, turns, input, config) {
   let failure;
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const data = await requestDeepSeek({
+    const data = await requestDeepInfra({
       apiKey: config.apiKey,
       model: config.model,
       thinking,
@@ -123,7 +123,7 @@ export async function generateReply(session, turns, input, config) {
       maxTokens,
       signal,
     });
-    const attemptUsage = readDeepSeekUsage(data?.usage);
+    const attemptUsage = readDeepInfraUsage(data?.usage);
     if (attemptUsage) {
       usage = {
         input: (usage?.input ?? 0) + attemptUsage.input,
@@ -132,10 +132,10 @@ export async function generateReply(session, turns, input, config) {
       };
     }
     const choice = data?.choices?.[0];
-    if (choice?.finish_reason === 'content_filter') throw new Error('DeepSeek が生成内容を制限しました。');
+    if (choice?.finish_reason === 'content_filter') throw new Error('DeepInfra が生成内容を制限しました。');
     let reply, requested;
     try {
-      reply = parseDeepSeekAnswer(choice);
+      reply = parseDeepInfraAnswer(choice);
       requested = validateBlocks(reply, speaker, character, hasNarration ? 7 : 8);
     } catch (error) {
       failure = error.message;

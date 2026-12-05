@@ -62,8 +62,8 @@ function portrait(id, character) {
 }
 
 function modelLabel(model, configured) {
-  select('model-label').textContent = model;
-  select('model-button').title = configured ? model : 'DeepSeek API キー未設定';
+  select('model-label').textContent = model.split('/').at(-1);
+  select('model-button').title = configured ? model : 'DeepInfra API キー未設定';
   select('model-button').dataset.state = configured ? 'configured' : 'unconfigured';
 }
 
@@ -345,7 +345,7 @@ async function loadModels() {
     thinkingModes = modes;
     updateThinkingOption();
     modelLabel(active, configured);
-    status.textContent = configured ? '' : '.env.local に DEEPSEEK_API_KEY を設定し、NOCTALITH を再起動してください。';
+    status.textContent = configured ? '' : '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。';
     picker.disabled = submit.disabled = false;
   } catch (error) {
     status.textContent = error.message;

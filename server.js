@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { characterProfile, companionAfterEntrance, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
-import { deepSeekModels } from './deepseek.js';
+import { deepInfraModels } from './deepinfra.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
 import { generateReply, initialBlocks, opening, parseInput } from './story.js';
 
@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const portraits = resolve(root, 'data/portraits');
 const sourceCast = await loadCast(portraits);
 const dbPath = resolve(process.env.NOCTALITH_DB || resolve(root, 'data/noctalith.sqlite'));
-const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+const apiKey = process.env.DEEPINFRA_API_KEY?.trim();
 const configured = Boolean(apiKey);
 await mkdir(dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);
@@ -37,7 +37,7 @@ const list = db.prepare('SELECT * FROM sessions');
 const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 const putModelAndThinking = db.prepare(`
-  INSERT INTO settings (key, value) VALUES ('deepseek:model', ?), (?, ?)
+  INSERT INTO settings (key, value) VALUES ('deepinfra:model', ?), (?, ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `);
 const generating = new Set();
@@ -49,11 +49,11 @@ function setting(key, fallback) {
 }
 
 function modelName() {
-  return setting('deepseek:model', deepSeekModels[0].id);
+  return setting('deepinfra:model', deepInfraModels[0].id);
 }
 
 function thinkingFor(model) {
-  return setting('deepseek:thinking:' + model, false) === true;
+  return setting('deepinfra:thinking:' + model, false) === true;
 }
 
 const cast = Object.fromEntries(Object.entries(sourceCast).map(([id, character]) => [id, {
@@ -137,7 +137,7 @@ function json(res, status, data) {
 }
 
 async function makeTurn(session, history, raw, scene) {
-  if (!configured) throw new RequestError(503, '.env.local に DEEPSEEK_API_KEY を設定し、NOCTALITH を再起動してください。');
+  if (!configured) throw new RequestError(503, '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。');
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
   const nextScene = { ...scene, companion: companionAfterEntrance(scene, input, cast) };
@@ -155,15 +155,15 @@ async function makeTurn(session, history, raw, scene) {
 
 async function modelsSettings(req, res) {
   if (req.method === 'GET') {
-    const thinkingModes = Object.fromEntries(deepSeekModels.map(({ id }) => [id, thinkingFor(id)]));
-    return json(res, 200, { active: modelName(), models: deepSeekModels, configured, thinkingModes });
+    const thinkingModes = Object.fromEntries(deepInfraModels.map(({ id }) => [id, thinkingFor(id)]));
+    return json(res, 200, { active: modelName(), models: deepInfraModels, configured, thinkingModes });
   }
   if (req.method !== 'POST') throw new RequestError(405, 'この操作は利用できません。');
   const { model, thinking } = await body(req);
-  if (!deepSeekModels.some(({ id }) => id === model)) throw new RequestError(400, 'DeepSeek モデルを一覧から選んでください。');
+  if (!deepInfraModels.some(({ id }) => id === model)) throw new RequestError(400, 'DeepInfra のモデルを一覧から選んでください。');
   if (thinking !== undefined && typeof thinking !== 'boolean') throw new RequestError(400, '思考モードの設定が不正です。');
   const mode = thinking ?? thinkingFor(model);
-  putModelAndThinking.run(JSON.stringify(model), 'deepseek:thinking:' + model, JSON.stringify(mode));
+  putModelAndThinking.run(JSON.stringify(model), 'deepinfra:thinking:' + model, JSON.stringify(mode));
   return json(res, 200, { active: model, thinking: mode, configured });
 }
 

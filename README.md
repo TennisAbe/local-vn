@@ -2,25 +2,24 @@
 
 自由入力で会話と物語を進める、個人利用のローカル向けビジュアルノベルです。
 
-## DeepSeek の契約と起動（Windows）
+## DeepInfra の設定と起動（Windows）
 
-1. [DeepSeek Open Platform](https://platform.deepseek.com/) に登録・ログインし、支払い画面で API の残高をチャージします。チャージ額と支払い方法は管理画面で確認してください。料金は API の入出力トークンに応じて発生します。[DeepSeek 公式料金表](https://api-docs.deepseek.com/quick_start/pricing)
-2. 管理画面の「API Keys」でキーを作成します。キーは発行後に手元で保管してください。[API Keys](https://platform.deepseek.com/api_keys)
-3. 更新版を別フォルダーに展開します。会話履歴・キャラ設定・立ち絵を引き継ぐ場合は、旧版のアプリを停止してから `data` フォルダーを新しい `package.json` の隣へコピーします。
-4. `package.json` があるフォルダーで PowerShell を開き、次のコマンドで `.env.local` を開きます。
+1. DeepInfra で発行した API キーを用意します。利用料金と請求設定は DeepInfra の管理画面で確認できます。[API Keys](https://deepinfra.com/dash/keys) · [料金案内](https://deepinfra.com/pricing)
+2. 更新版を別フォルダーに展開します。会話履歴・キャラ設定・立ち絵を引き継ぐ場合は、旧版のアプリを停止してから `data` フォルダーを新しい `package.json` の隣へコピーします。
+3. `package.json` があるフォルダーで PowerShell を開き、次のコマンドで `.env.local` を開きます。
 
 ```powershell
 if (!(Test-Path .env.local)) { Copy-Item .env.example .env.local }
 notepad .env.local
 ```
 
-`DEEPSEEK_API_KEY=` の右側に発行したキーを記入し、保存します。キーをチャット、Git、共有ZIPに入れないでください。
+`DEEPINFRA_API_KEY=` の右側に DeepInfra のキーを記入し、保存します。旧版の `.env.local` を使う場合は、旧キーの行を以下の行に置き換えます。キーは手元の設定ファイルに保管してください。
 
 ```dotenv
-DEEPSEEK_API_KEY=ここに発行したキー
+DEEPINFRA_API_KEY=ここに発行したキー
 ```
 
-5. Node.js 24 以上で `npm.cmd start` を実行し、ブラウザで `http://127.0.0.1:3000` を開きます。初期モデルは `deepseek-flash`、Thinking は OFF です。画面上部のモデル名から `deepseek-v4-pro` への切り替えや Thinking の変更ができます。
+4. Node.js 24 以上で `npm.cmd start` を実行し、ブラウザで `http://127.0.0.1:3000` を開きます。移行後の初期モデルは **DeepSeek V4.1 Flash**、Thinking は OFF です。画面上部のモデル名から **DeepSeek V4 Pro** への切り替えや Thinking の変更ができます。どちらも DeepInfra が配信するモデルです。
 
 ```powershell
 npm.cmd start
@@ -42,7 +41,7 @@ npm.cmd run import-portraits -- "$env:USERPROFILE\Downloads\noctalith-comic-refe
 
 画面上部の「キャラ設定」で、一人称・主人公の呼び方・口調・性格・基本設定・ミカドとの関係を確認・編集できます。変更は SQLite に保存され、次の生成から使われます。以前の版で取り込んだ資料の性格・基本設定・関係も表示したい場合は、上のコマンドで資料を取り込み直してください。
 
-同じ画面の「台詞集」では、登録済みキャラの場面別の台詞例を確認できます。ミカドを含む42人に430件を用意しました。会話相手の台詞例は、今回の話題に応じて最大3件を DeepSeek に自動で渡します。ミカドの台詞例は、プレイヤーの入力を考えるときの参考にできます。[台詞集の制作資料と使い方](docs/dialogue-examples.md)
+同じ画面の「台詞集」では、登録済みキャラの場面別の台詞例を確認できます。ミカドを含む42人に430件を用意しました。会話相手の台詞例は、今回の話題に応じて最大3件を DeepInfra に自動で渡します。ミカドの台詞例は、プレイヤーの入力を考えるときの参考にできます。[台詞集の制作資料と使い方](docs/dialogue-examples.md)
 
 会話相手の設定は毎回モデルに渡し、過去の生成文より優先します。設定と異なる代表的な一人称や、本人の名前を使った第三者風の発言を検出すると、1回作り直します。設定に合わない台詞が続いた場合はそのターンを保存せず、入力を残します。口調・感情・地の文はモデルへの指示で調整されます。
 
@@ -50,10 +49,10 @@ npm.cmd run import-portraits -- "$env:USERPROFILE\Downloads\noctalith-comic-refe
 
 ## API に送るデータと使用量
 
-生成時は、会話に必要なキャラ設定、台詞例、場面、直近の会話、今回の入力を DeepSeek に送信します。立ち絵と保存データはPCに保管します。サービス側のデータの扱いは、契約前に掲載規約を確認してください。
+生成時は、会話に必要なキャラ設定、台詞例、場面、直近の会話、今回の入力を DeepInfra に送信します。立ち絵と保存データは PC に保管します。サービス側のデータの扱いは、契約前に掲載規約を確認してください。
 
-履歴の使用トークンには、成功した返信を作るまでの再試行も含みます。採用しなかった再生成候補や失敗したリクエストにも使用量が発生する場合があります。請求額は DeepSeek の管理画面で確認してください。
+履歴の使用トークンには、成功した返信を作るまでの再試行も含みます。採用しなかった再生成候補や失敗したリクエストにも使用量が発生する場合があります。請求額は DeepInfra の管理画面で確認してください。
 
-DeepSeek 以外の比較候補と利用手順は [クラウドモデルの比較メモ](docs/cloud-models.md) にまとめています。
+利用できるモデルの ID と参考料金は [クラウドモデルの比較メモ](docs/cloud-models.md) にまとめています。
 
 書庫の背景はサンプルです。表情差分、背景生成、NPC、ロア、モデル比較、イベント、バックアップは今後の開発範囲です。

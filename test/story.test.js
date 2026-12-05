@@ -35,27 +35,27 @@ function completion(answer, { finishReason = 'stop', usage, reasoning } = {}) {
   });
 }
 
-test('DeepSeek 公式へ JSON モードを送信し、話者を補って使用量と共に返す', async t => {
+test('DeepInfra へ JSON モードを送信し、話者を補って使用量と共に返す', async t => {
   const blocks = [
     { kind: 'speech', text: 'こんにちは、若様。' },
     { kind: 'narration', text: 'シュカが微笑む。' },
     { kind: 'speech', speaker: 'シュカ', text: '何か用かな？' },
   ];
   const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(url, 'https://api.deepseek.com/chat/completions');
+    assert.equal(url, 'https://api.deepinfra.com/v1/openai/chat/completions');
     assert.equal(options.headers.Authorization, 'Bearer test-key');
     const payload = JSON.parse(options.body);
-    assert.equal(payload.model, 'deepseek-flash');
+    assert.equal(payload.model, 'deepseek-ai/DeepSeek-V4.1-Flash');
     assert.deepEqual(payload.response_format, { type: 'json_object' });
-    assert.deepEqual(payload.thinking, { type: 'disabled' });
+    assert.equal(payload.reasoning_effort, 'none');
     assert.ok(payload.max_tokens >= 1000);
     assert.match(payload.messages[0].content, /約250〜450字/);
-    return completion({ blocks }, { usage: { prompt_tokens: 550, completion_tokens: 80, prompt_cache_hit_tokens: 120 } });
+    return completion({ blocks }, { usage: { prompt_tokens: 550, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 120 } } });
   });
-  const reply = await generateReply(storySession, [], parseInput('こんにちは'), deepSeekConfig);
+  const reply = await generateReply(storySession, [], parseInput('こんにちは'), deepInfraConfig);
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(reply, {
-    model: 'deepseek-flash', thinking: false,
+    model: 'deepseek-ai/DeepSeek-V4.1-Flash', thinking: false,
     characterVoice: { id: 'shuka', name: 'シュカ', pronoun: 'わらわ', address: '若様' },
     usage: { input: 550, output: 80, cached: 120 },
     blocks: [{ ...blocks[0], speaker: 'shuka' }, blocks[1], { ...blocks[2], speaker: 'shuka' }],
@@ -69,7 +69,7 @@ const repeatedTurns = ['そんなことよりご飯食べよう', 'パスタに�
 }));
 const coffeeInput = parseInput('やっぱりコーヒーにしよう');
 const storySession = { title: '夜明けの書庫', scene: opening };
-const deepSeekConfig = { model: 'deepseek-flash', apiKey: 'test-key' };
+const deepInfraConfig = { model: 'deepseek-ai/DeepSeek-V4.1-Flash', apiKey: 'test-key' };
 
 test('現在の相手と話題の台詞例を選び、変更前の呼び方は候補から外す', () => {
   const homura = { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
@@ -101,7 +101,7 @@ test('台詞集は選ばれた会話相手の例を送信し、そのままの�
     return completion({ blocks: [{ kind: 'speech', text: ++calls === 1 ? hangover : freshLine }] });
   });
   const reply = await generateReply({ ...storySession, scene: { ...opening, companion: 'C000129' } },
-    [], parseInput('二日酔いか？'), { ...deepSeekConfig, cast: roster });
+    [], parseInput('二日酔いか？'), { ...deepInfraConfig, cast: roster });
   assert.equal(calls, 2);
   assert.deepEqual(reply.blocks, [{ kind: 'speech', speaker: 'C000129', text: freshLine }]);
 });
@@ -109,14 +109,15 @@ test('台詞集は選ばれた会話相手の例を送信し、そのままの�
 test('Thinking を送信し、思考と最終回答を分けて処理する', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const payload = JSON.parse(options.body);
-    assert.equal(payload.model, 'deepseek-v4-pro');
-    assert.deepEqual(payload.thinking, { type: 'enabled' });
+    assert.equal(payload.model, 'deepseek-ai/DeepSeek-V4-Pro');
+    assert.equal(payload.reasoning_effort, 'high');
+    assert.equal(payload.thinking, undefined);
     assert.equal(payload.temperature, undefined);
     assert.equal(payload.max_tokens, 3072);
     return completion({ blocks: [{ kind: 'speech', text: '窓の外を見ておったのじゃ、若様。' }] }, { reasoning: '内部出力のダミー' });
   });
   const reply = await generateReply(storySession, [], parseInput('どうした？'), {
-    ...deepSeekConfig, model: 'deepseek-v4-pro', thinking: true,
+    ...deepInfraConfig, model: 'deepseek-ai/DeepSeek-V4-Pro', thinking: true,
   });
   assert.equal(fetch.mock.callCount(), 1);
   assert.equal(reply.thinking, true);
@@ -128,7 +129,7 @@ test('最終回答の JSON コードブロックを読み取る', async t => {
   const blocks = [{ kind: 'speech', text: '窓の外を見ておったのじゃ、若様。' }];
   const content = '```json\n' + JSON.stringify({ blocks }) + '\n```';
   t.mock.method(globalThis, 'fetch', async () => completion(content));
-  const reply = await generateReply(storySession, [], parseInput('どうした？'), deepSeekConfig);
+  const reply = await generateReply(storySession, [], parseInput('どうした？'), deepInfraConfig);
   assert.deepEqual(reply.blocks, [{ ...blocks[0], speaker: 'shuka' }]);
 });
 
@@ -138,19 +139,19 @@ test('最終回答が途切れた場合は設定を維持して再試行し、�
   let calls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const payload = JSON.parse(options.body);
-    assert.deepEqual(payload.thinking, { type: 'disabled' });
+    assert.equal(payload.reasoning_effort, 'none');
     assert.deepEqual(payload.response_format, { type: 'json_object' });
     if (++calls === 1) {
       assert.equal(payload.max_tokens, 1150);
-      return completion('{"event":', { finishReason: 'length', usage: { prompt_tokens: 500, completion_tokens: 100, prompt_cache_hit_tokens: 10 } });
+      return completion('{"event":', { finishReason: 'length', usage: { prompt_tokens: 500, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 10 } } });
     }
     assert.equal(payload.max_tokens, 1800);
     assert.match(payload.messages[0].content, /"event":"出来事の描写"/);
     return completion({ event, blocks: [{ kind: 'speech', text: '朝の鐘じゃ、若様。' }] }, {
-      usage: { prompt_tokens: 550, completion_tokens: 80, prompt_cache_hit_tokens: 20 },
+      usage: { prompt_tokens: 550, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 20 } },
     });
   });
-  const reply = await generateReply(storySession, [], input, deepSeekConfig);
+  const reply = await generateReply(storySession, [], input, deepInfraConfig);
   assert.equal(fetch.mock.callCount(), 2);
   assert.deepEqual(reply.usage, { input: 1050, output: 180, cached: 30 });
   assert.deepEqual(reply.blocks[0], { kind: 'narration', text: event });
@@ -160,19 +161,19 @@ test('最終回答が空のときは一度だけ再試行する', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion('', {
     reasoning: '{"blocks":[{"kind":"speech","text":"処理対象外"}]}',
   }));
-  await assert.rejects(generateReply(storySession, [], parseInput('どうした？'), deepSeekConfig), /最終回答が届きませんでした/);
+  await assert.rejects(generateReply(storySession, [], parseInput('どうした？'), deepInfraConfig), /最終回答が届きませんでした/);
   assert.equal(fetch.mock.callCount(), 2);
 });
 
 test('API 残高不足は再試行せず案内する', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'insufficient balance' }, { status: 402 }));
-  await assert.rejects(generateReply(storySession, [], parseInput('どうした？'), deepSeekConfig), /残高が不足/);
+  await assert.rejects(generateReply(storySession, [], parseInput('どうした？'), deepInfraConfig), /残高が不足/);
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('DeepSeek が生成内容を制限した場合は再試行しない', async t => {
+test('DeepInfra が生成内容を制限した場合は再試行しない', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion('', { finishReason: 'content_filter' }));
-  await assert.rejects(generateReply(storySession, [], parseInput('どうした？'), deepSeekConfig), /生成内容を制限/);
+  await assert.rejects(generateReply(storySession, [], parseInput('どうした？'), deepInfraConfig), /生成内容を制限/);
   assert.equal(fetch.mock.callCount(), 1);
 });
 
@@ -191,7 +192,7 @@ test('一人称と呼称の明らかな不一致を検出し、引用や設定�
 
 test('設定に合わない過去台詞を例にせず、新しい台詞は作り直してから返す', async t => {
   const id = 'C900001';
-  const config = { ...deepSeekConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ', address: 'ミカド' } } } };
+  const config = { ...deepInfraConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ', address: 'ミカド' } } } };
   const scene = { ...opening, companion: id };
   const past = [{ scene, input: parseInput('平気か？'), blocks: [{ kind: 'speech', speaker: id, text: '俺は平気だ。' }] }];
   const corrected = { kind: 'speech', text: 'ミカド、アタシは水が欲しい。' };
@@ -211,7 +212,7 @@ test('設定に合わない過去台詞を例にせず、新しい台詞は作�
 
 test('話者の指定を省略した返信も、設定に反する一人称なら受け付けない', async t => {
   const id = 'C900001';
-  const config = { ...deepSeekConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ' } } } };
+  const config = { ...deepInfraConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ' } } } };
   const scene = { ...opening, companion: id };
   const text = '俺が行く先で、俺の妻を待っててくれよ。';
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ blocks: [{ kind: 'speech', text }] }));
@@ -246,14 +247,14 @@ test('提案が変わったときは履歴の重複を減らし、同じ台詞�
     const blocks = retry ? [repeatedNarration, newSpeech] : [repeatedSpeech];
     return completion({ blocks });
   });
-  const reply = await generateReply(storySession, repeatedTurns, coffeeInput, deepSeekConfig);
+  const reply = await generateReply(storySession, repeatedTurns, coffeeInput, deepInfraConfig);
   assert.equal(fetch.mock.callCount(), 2);
   assert.deepEqual(reply.blocks, [{ ...newSpeech, speaker: 'shuka' }]);
 });
 
 test('再試行でも同じ台詞なら新しいターン用の返信を返さない', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ blocks: [{ ...repeatedSpeech, text: '若様、わらわもお腹が空いて参った！' }] }));
-  await assert.rejects(generateReply(storySession, repeatedTurns, coffeeInput, deepSeekConfig), /繰り返しが続いた/);
+  await assert.rejects(generateReply(storySession, repeatedTurns, coffeeInput, deepInfraConfig), /繰り返しが続いた/);
   assert.equal(fetch.mock.callCount(), 2);
 });
 
@@ -280,7 +281,7 @@ test('過去の返答とミカドの入力を連結した返信から新しい�
     else blocks.push(newSpeech);
     return completion({ blocks });
   });
-  const reply = await generateReply(storySession, history, latestInput, deepSeekConfig);
+  const reply = await generateReply(storySession, history, latestInput, deepInfraConfig);
   assert.equal(calls, 2);
   assert.deepEqual(reply.blocks, [{ ...newSpeech, speaker: 'shuka' }]);
 });
@@ -297,7 +298,7 @@ test('場面で選択したキャラの口調を指定し、そのキャラの�
     return completion({ blocks });
   });
   const reply = await generateReply(session, repeatedTurns, parseInput('おはよう'), {
-    ...deepSeekConfig, cast: { C900001: character },
+    ...deepInfraConfig, cast: { C900001: character },
   });
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(reply.blocks, [{ kind: 'speech', speaker: 'C900001', text: '待ってたぞ、ミカド。' }]);
@@ -330,7 +331,7 @@ test('誘いは主人公の台詞、成立した出来事は地の文として�
     const response = ++eventAttempts === 1 ? { blocks: [reaction] } : { event: moment, blocks: [reaction] };
     return completion(response);
   });
-  const config = deepSeekConfig;
+  const config = deepInfraConfig;
   const invitationReply = await generateReply(storySession, [], invitation, config);
   assert.deepEqual(invitationReply.blocks, [refusal]);
   const reactionReply = await generateReply(storySession, [{ input: invitation, blocks: [refusal] }], event, config);
