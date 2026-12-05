@@ -357,7 +357,7 @@ select('history-button').addEventListener('click', () => {
     const entry = element('section', '', 'history-entry');
     entry.append(element('h3', `ターン ${index + 1} · ${turn.model}`));
     if (turn.model !== 'デモ応答') entry.append(turnVoice(turn));
-    entry.append(...turn.input.map(historyBlock), ...turn.blocks.map(historyBlock));
+    entry.append(...turn.input.map(historyBlock), ...turn.blocks.filter(block => !block.playerAction).map(historyBlock));
     return entry;
   });
   if (session.intro.length) {

@@ -15,6 +15,15 @@ test('自由入力を順番に分類し、閉じていない記号を保持す�
   assert.deepEqual(parseInput('**待って*'), [
     { kind: 'speech', speaker: 'protagonist', text: '**待って*' },
   ]);
+  assert.deepEqual(parseInput('おはよう。**ホムラが窓を開ける** *風が入る*寒くない？'), [
+    { kind: 'speech', speaker: 'protagonist', text: 'おはよう。' },
+    { kind: 'narration', text: 'ホムラが窓を開ける' },
+    { kind: 'narration', text: '風が入る' },
+    { kind: 'speech', speaker: 'protagonist', text: '寒くない？' },
+  ]);
+  assert.deepEqual(parseInput('空の**はそのまま'), [
+    { kind: 'speech', speaker: 'protagonist', text: '空の**はそのまま' },
+  ]);
   assert.deepEqual(parseInput(' * * '), []);
 });
 
@@ -136,7 +145,6 @@ test('最終回答の JSON コードブロックを読み取る', async t => {
 
 test('最終回答が途切れた場合は設定を維持して再試行し、使用量を合算する', async t => {
   const input = parseInput('*窓の外で鐘が鳴った*');
-  const event = '窓の外から、低い鐘の音が書庫へ届いた。';
   let calls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const payload = JSON.parse(options.body);
@@ -144,18 +152,18 @@ test('最終回答が途切れた場合は設定を維持して再試行し、�
     assert.deepEqual(payload.response_format, { type: 'json_object' });
     if (++calls === 1) {
       assert.equal(payload.max_tokens, 1150);
-      return completion('{"event":', { finishReason: 'length', usage: { prompt_tokens: 500, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 10 } } });
+      return completion('{"blocks":', { finishReason: 'length', usage: { prompt_tokens: 500, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 10 } } });
     }
     assert.equal(payload.max_tokens, 1800);
-    assert.match(payload.messages[0].content, /"event":"出来事の描写"/);
-    return completion({ event, blocks: [{ kind: 'speech', text: '朝の鐘じゃ、若様。' }] }, {
+    assert.match(payload.messages[0].content, /入力された地の文はアプリが先に表示します/);
+    return completion({ blocks: [{ kind: 'speech', text: '朝の鐘じゃ、若様。' }] }, {
       usage: { prompt_tokens: 550, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 20 } },
     });
   });
   const reply = await generateReply(storySession, [], input, deepInfraConfig);
   assert.equal(fetch.mock.callCount(), 2);
   assert.deepEqual(reply.usage, { input: 1050, output: 180, cached: 30 });
-  assert.deepEqual(reply.blocks[0], { kind: 'narration', text: event });
+  assert.deepEqual(reply.blocks[0], { kind: 'narration', text: '窓の外で鐘が鳴った', playerAction: true });
 });
 
 test('最終回答が空のときは一度だけ再試行する', async t => {
@@ -285,7 +293,6 @@ test('呼びかけた相手と同席者が個別の話者として返答し、�
     assert.match(messages[0].content, /"id":"C000147","name":"パラム"/);
     const partner = ++calls === 1 ? '俺に任せろ。' : 'アタシもまだ朝飯食ってないぞ！';
     return completion({
-      event: 'ミカドたちは書庫を出て食堂の席に着いた。',
       entrance: { speaker: 'C000147', text: 'パラムが盆を手に食堂へ入ってきた。' },
       blocks: [
         { kind: 'speech', speaker: 'C000129', text: partner },
@@ -418,33 +425,31 @@ test('場面で選択したキャラの口調を指定し、そのキャラの�
 test('誘いは主人公の台詞、成立した出来事は地の文として次の反応を求める', async t => {
   const invitation = parseInput('今夜俺の部屋に来ないか');
   const refusal = { kind: 'speech', speaker: 'shuka', text: '今夜は遠慮しておくよ、若様。' };
-  const event = parseInput('*だがシュカはキスをした*');
-  const moment = 'シュカのまつげがふるえ、唇が短く触れた。';
+  const action = 'だがシュカはキスをした';
+  const input = parseInput(`**${action}**`);
   const reaction = { kind: 'narration', text: 'シュカは一歩下がり、目を伏せた。' };
-  let eventAttempts = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages, response_format } = JSON.parse(options.body);
     assert.deepEqual(response_format, { type: 'json_object' });
     const rules = messages[0].content;
     assert.match(rules, /誘いだけで出来事が起きたとは扱いません/);
     assert.match(rules, /過去の返答と違っていても、今回起きた事実として/);
-    assert.match(rules, /その直後の反応から/);
     const current = JSON.parse(messages.at(-1).content);
     if (current[0].kind === 'speech') {
       assert.deepEqual(current, invitation);
-      assert.doesNotMatch(rules, /"event":"出来事の描写"/);
+      assert.doesNotMatch(rules, /入力された地の文はアプリが先に表示します/);
       return completion({ blocks: [refusal] });
     }
-    assert.deepEqual(current, [{ kind: 'narration', text: 'だがシュカはキスをした' }]);
+    assert.deepEqual(current, input);
     assert.deepEqual(JSON.parse(messages[2].content).blocks, [refusal]);
-    assert.match(rules, /"event":"出来事の描写"/);
-    const response = ++eventAttempts === 1 ? { blocks: [reaction] } : { event: moment, blocks: [reaction] };
-    return completion(response);
+    assert.match(rules, /その直後の続きを書いてください/);
+    assert.doesNotMatch(rules, /"event"/);
+    return completion({ event: action, blocks: [{ kind: 'narration', text: action + '。' }, reaction] });
   });
   const config = deepInfraConfig;
   const invitationReply = await generateReply(storySession, [], invitation, config);
   assert.deepEqual(invitationReply.blocks, [refusal]);
-  const reactionReply = await generateReply(storySession, [{ input: invitation, blocks: [refusal] }], event, config);
-  assert.deepEqual(reactionReply.blocks, [{ kind: 'narration', text: moment }, reaction]);
-  assert.equal(fetch.mock.callCount(), 3);
+  const reactionReply = await generateReply(storySession, [{ input: invitation, blocks: [refusal] }], input, config);
+  assert.deepEqual(reactionReply.blocks, [{ kind: 'narration', text: action, playerAction: true }, reaction]);
+  assert.equal(fetch.mock.callCount(), 2);
 });

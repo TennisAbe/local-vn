@@ -25,11 +25,12 @@ export function parseInput(raw) {
   const append = (kind, text) => {
     if (text.trim()) segments.push({ kind, text, ...(kind === 'speech' && { speaker: 'protagonist' }) });
   };
-  // Empty pairs stay literal. An unmatched delimiter stays in the remaining speech.
-  for (const match of raw.matchAll(/\*\*|\*([^*]+)\*/g)) {
-    if (match[1] === undefined) continue;
+  // A double delimiter opens only if a closing double delimiter follows the action.
+  for (const match of raw.matchAll(/\*\*([^*]+)\*\*|\*\*|\*([^*]+)\*/g)) {
+    const action = match[1] ?? match[2];
+    if (action === undefined) continue;
     append('speech', raw.slice(position, match.index));
-    append('narration', match[1]);
+    append('narration', action);
     position = match.index + match[0].length;
   }
   append('speech', raw.slice(position));
@@ -75,9 +76,10 @@ export async function generateReply(session, turns, input, config) {
   });
   const protagonistCharacter = Object.values(roster).find(person => person.name === protagonist);
   const protagonistContext = protagonistCharacter ? characterPrompt(protagonistCharacter).slice(0, 340) : '';
-  const hasNarration = input.some(part => part.kind === 'narration');
+  const actions = input.filter(part => part.kind === 'narration')
+    .map(({ text }) => ({ kind: 'narration', text: text.trim(), playerAction: true }));
   const exampleSpeaker = speaker ?? visitors[0];
-  const example = { ...(hasNarration ? { event: '出来事の描写' } : {}), blocks: [exampleSpeaker
+  const example = { blocks: [exampleSpeaker
     ? { kind: 'speech', speaker: exampleSpeaker, text: '台詞' } : { kind: 'narration', text: '地の文' }] };
   const actorList = participants.map(id => `${id}（${roster[id].name}）`).join('、') || 'なし';
   const entranceRule = visitors.length ? `新しい話者を加える場合のみ、${visitors.join('、')} のいずれかの ID で entrance を付けてください。` : 'entrance は省略してください。';
@@ -104,13 +106,13 @@ export async function generateReply(session, turns, input, config) {
     'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
     ...(protagonistContext ? ['主人公のプロフィール（背景の資料）:\n' + protagonistContext] : []),
     '台詞での誘いや提案には、会話相手自身の気持ちで答えてください。誘いだけで出来事が起きたとは扱いません。',
-    '地の文に完了した出来事が書かれていれば、過去の返答と違っていても、今回起きた事実として受け取ってください。今回の出来事の瞬間を省略せず、一度だけ新しい言葉で具体的に描写し、その直後の反応から続けてください。たとえば口づけなら、触れる瞬間の間合いや会話相手の息・表情の変化を描き、もう一度するように頼む場面へ戻さないでください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
+    '入力の地の文は、プレイヤーが場面に置いた人物の行動や出来事です。完了した出来事は、過去の返答と違っていても、今回起きた事実として受け取ってください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
     '過去の会話や最後の user の言葉を転載しないでください。主人公が何を言い、どう動き、どう感じたかはユーザーの入力を越えて決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
     '台詞には、声に出して自然な口語を使ってください。直前の言葉への一言が先です。キャラや場面に合うところで、即答、聞き返し、ツッコミ、言い直しを使い、本音が漏れるタイミングでも人物らしさを出してください。驚きや勢いは「！」、聞き返しや戸惑いは「？」など、声が変わるところに使い、静かに返す人物の間や短さも大切にしてください。',
     '誰が誰に何を頼み、何を望むかが伝わるようにしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。自然なやり取りを文量より優先してください。台詞は短い発話を軸に、地の文はその場の表情や仕草で会話の間を作ってください。',
     '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。JSON の blocks に台詞（kind=speech）と三人称の地の文（kind=narration）を入れます。各ブロックには kind と text、台詞には話者の ID を speaker に必ず指定してください。主人公の台詞は含めません。',
-    ...(hasNarration ? ['JSON の event には、今回の地の文に書かれた出来事そのものを、会話相手の様子が分かる三人称で具体的に描写してください。blocks にはその続きだけを書き、そこで同じ瞬間を繰り返さないでください。'] : []),
+    ...(actions.length ? ['入力された地の文はアプリが先に表示します。blocks には書かれた行動が起きた瞬間の表情や息づかいなど、会話相手の新しい反応とその直後の続きを書いてください。入力文を繰り返したり、成立済みの出来事をもう一度起こそうとしたりしないでください。'] : []),
     '最終回答は JSON オブジェクト1個だけです。サンプルをそのまま書かず、今回の内容を記入してください。形式例：' + JSON.stringify(example),
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
@@ -152,7 +154,7 @@ export async function generateReply(session, turns, input, config) {
         }
       }
       requested = validateBlocks(reply, arrival ? [...participants, arrival.arrival] : participants, roster,
-        8 - Number(hasNarration) - Number(Boolean(arrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene });
+        8 - Number(Boolean(arrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene });
     } catch (error) {
       if (error instanceof ReplyFormatError) {
         failure = '話者や発言形式を確認できる返信を作れませんでした。入力は残っています。';
@@ -164,25 +166,14 @@ export async function generateReply(session, turns, input, config) {
       if (choice?.finish_reason === 'length') maxTokens = thinking ? 4608 : 1800;
       continue;
     }
-    let event;
-    if (hasNarration) {
-      if (typeof reply.event !== 'string' || !reply.event.trim() || reply.event.length > 1200
-        || protagonistText.has(normalizeText(reply.event)) || seen.has(blockKey({ kind: 'narration', text: reply.event }))) {
-        failure = '入力の地の文に沿った出来事の描写を生成できなかったため、保存しませんでした。';
-        instructions.push('event は、今回の地の文の内容をそのまま写さず、何が起きたのかを具体的に描写してください。');
-        continue;
-      }
-      event = { kind: 'narration', text: reply.event.trim() };
-    }
-    const eventKey = event && blockKey(event);
-    if (arrival && (blockKey(arrival) === eventKey || seen.has(blockKey(arrival)) || protagonistText.has(normalizeText(arrival.text)))) {
+    if (arrival && (seen.has(blockKey(arrival)) || protagonistText.has(normalizeText(arrival.text)))) {
       failure = '新しい登場描写を生成できませんでした。';
       instructions.push(failure + ' 既出の文を使わないか、entrance を省略してください。');
       continue;
     }
     const blocks = requested.filter(block => {
       const text = normalizeText(block.text);
-      return blockKey(block) !== eventKey && (!arrival || blockKey(block) !== blockKey(arrival))
+      return (!arrival || blockKey(block) !== blockKey(arrival))
         && !seen.has(blockKey(block)) && !protagonistText.has(text)
         && (block.kind !== 'speech' || !references.get(block.speaker)?.has(text));
     });
@@ -212,7 +203,7 @@ export async function generateReply(session, turns, input, config) {
       });
       return { model: config.model, thinking, ...(voices.length === 1 && { characterVoice: voices[0] }),
         ...(voices.length > 1 && { characterVoices: voices }), ...(usage && { usage }),
-        blocks: [...(event ? [event] : []), ...(arrival ? [arrival] : []), ...blocks] };
+        blocks: [...actions, ...(arrival ? [arrival] : []), ...blocks] };
     }
     failure = '過去の返信、主人公の言葉、または台詞例の繰り返しが続いたため、保存しませんでした。';
     instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');
