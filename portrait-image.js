@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import { ImageError } from './image-errors.js';
+import { ImageError, portraitSourcePixelLimit } from './image-errors.js';
 
 const canvas = { width: 640, height: 1138, top: 56 };
 const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
@@ -80,7 +80,8 @@ function removeBackground(data, width, height) {
 export async function normalizePortrait(bytes) {
   let decoded;
   try {
-    decoded = await sharp(bytes, { limitInputPixels: 4194304 })
+    decoded = await sharp(bytes, { limitInputPixels: portraitSourcePixelLimit })
+      .resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true })
       .toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   } catch {
     throw new ImageError('PORTRAIT_DECODE', '立ち絵の画像を展開できませんでした。画像の種類や解像度を確認してください。');

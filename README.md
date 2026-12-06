@@ -92,6 +92,15 @@ SD_WEBUI_URL=http://127.0.0.1:7860
 
 生成サイズの初期値は768×1024、ステップ数は28です。必要に応じて `SD_WEBUI_WIDTH`、`SD_WEBUI_HEIGHT`、`SD_WEBUI_STEPS` で調整できます。WebUIでAPI認証を設定している場合は `SD_WEBUI_AUTH=ユーザー名:パスワード` も指定できます。
 
+WebUIで使うLoRAを選んだときに正のプロンプトへ挿入される `<lora:名前:強度>` を、NOCTALITHの `.env.local` に設定できます。Hires. fixは別の行で有効にします。立ち絵と背景の新規生成・再生成に使われます。保存後はNOCTALITHを再起動してください。
+
+```dotenv
+SD_WEBUI_LORA=<lora:my_style:0.8>
+SD_WEBUI_HIRES_FIX=true
+```
+
+Hires. fixの初期値は1.5倍、Lanczos、追加14ステップ、Denoising strength 0.35です。それぞれ `SD_WEBUI_HR_SCALE`、`SD_WEBUI_HR_UPSCALER`、`SD_WEBUI_HR_SECOND_PASS_STEPS`、`SD_WEBUI_HR_DENOISING_STRENGTH` で変更できます。`SD_WEBUI_HIRES_FIX=false` で無効になります。
+
 立ち絵の生成では、WebUIに全身と単色背景を指定します。NOCTALITHは画像の外周からつながる単色背景を透過します。背景分離や構図の判定に失敗した場合は、構図と背景色の指示を変えてWebUIで1回再生成します。
 
 ### ComfyUI

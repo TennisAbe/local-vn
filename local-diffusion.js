@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { requestImage } from './deepinfra.js';
-import { decodeImage, fetchImageResponse, ImageError, readImageBytes, readImageJson } from './image-errors.js';
+import { decodeImage, fetchImageResponse, ImageError, portraitSourcePixelLimit, readImageBytes, readImageJson } from './image-errors.js';
 
 function localAddress(value, setting) {
   let address;
@@ -24,6 +24,30 @@ function integerSetting(env, key, fallback, min, max, step = 1) {
   return value;
 }
 
+function decimalSetting(env, key, fallback, min, max) {
+  const value = Number(env[key]?.trim() || fallback);
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`${key} は ${min}〜${max} の数値で設定してください。`);
+  }
+  return value;
+}
+
+function hiresOptions(env, width, height) {
+  const enabled = env.SD_WEBUI_HIRES_FIX?.trim().toLowerCase() || 'false';
+  if (enabled === 'false') return { enable_hr: false };
+  if (enabled !== 'true') throw new Error('SD_WEBUI_HIRES_FIX は true または false を設定してください。');
+  const scale = decimalSetting(env, 'SD_WEBUI_HR_SCALE', 1.5, 1, 4);
+  if (Math.floor(width * scale) * Math.floor(height * scale) > portraitSourcePixelLimit) {
+    throw new Error('Hires. fix の出力が4096×4096画素相当を超えます。SD_WEBUI_HR_SCALE または生成サイズを下げてください。');
+  }
+  return {
+    enable_hr: true, hr_scale: scale,
+    hr_upscaler: env.SD_WEBUI_HR_UPSCALER?.trim() || 'Lanczos',
+    hr_second_pass_steps: integerSetting(env, 'SD_WEBUI_HR_SECOND_PASS_STEPS', 14, 0, 150),
+    denoising_strength: decimalSetting(env, 'SD_WEBUI_HR_DENOISING_STRENGTH', 0.35, 0, 1),
+  };
+}
+
 export function createImageGenerator(env, root) {
   const provider = env.IMAGE_PROVIDER?.trim().toLowerCase() || 'webui';
   if (provider === 'deepinfra') {
@@ -39,14 +63,20 @@ export function createImageGenerator(env, root) {
     const height = integerSetting(env, 'SD_WEBUI_HEIGHT', 1024, 256, 2048, 8);
     const steps = integerSetting(env, 'SD_WEBUI_STEPS', 28, 1, 100);
     const auth = env.SD_WEBUI_AUTH?.trim();
+    const lora = env.SD_WEBUI_LORA?.trim();
+    if (lora && !/^(?:<lora:[^<>\r\n]+>[ \t]*)+$/u.test(lora)) {
+      throw new Error('SD_WEBUI_LORA には WebUI が挿入する <lora:名前:強度> のタグを指定してください。');
+    }
+    const hires = hiresOptions(env, width, height);
     return { provider, label: 'Stable Diffusion WebUI', generate: async ({ prompt, negativePrompt }) => {
       const signal = AbortSignal.timeout(300000);
       const response = await localResponse(base, '/sdapi/v1/txt2img', {
         signal, method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(auth && { Authorization: 'Basic ' + Buffer.from(auth).toString('base64') }) },
         body: JSON.stringify({
-          prompt, negative_prompt: negativePrompt, width, height, steps, seed: -1,
-          batch_size: 1, n_iter: 1, send_images: true, save_images: false,
+          prompt: lora ? [prompt, lora].filter(Boolean).join(', ') : prompt,
+          negative_prompt: negativePrompt, width, height, steps, seed: -1,
+          batch_size: 1, n_iter: 1, send_images: true, save_images: false, ...hires,
         }),
       }, 'txt2img');
       return decodeImage((await readImageJson(response, signal))?.images?.[0]);

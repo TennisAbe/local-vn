@@ -149,6 +149,17 @@ test('WebUIの白い背景を透過し、人物の白い部分と緑の服は残
   assert.deepEqual(pixel(320, 630), [0, 219, 0, 255]);
 });
 
+test('Hires. fixで高解像度になった立ち絵を通常の透過画像枠に収める', async () => {
+  const large = await sharp(Buffer.from(`
+    <svg width="2304" height="3072" viewBox="0 0 128 160" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="128" height="160" fill="#fff"/>
+      <rect x="44" y="12" width="40" height="136" fill="#252532"/>
+    </svg>
+  `)).png().toBuffer();
+  const result = await sharp(await normalizePortrait(large)).metadata();
+  assert.deepEqual([result.width, result.height, result.hasAlpha], [640, 1138, true]);
+});
+
 test('WebUIの背景判定に失敗した場合だけ構図を指定し直して1回再生成する', async t => {
   const width = 128;
   const height = 160;

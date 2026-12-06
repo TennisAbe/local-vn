@@ -1,3 +1,5 @@
+export const portraitSourcePixelLimit = 4096 * 4096;
+
 export class ImageError extends Error {
   constructor(code, message, details = {}) {
     super(message);

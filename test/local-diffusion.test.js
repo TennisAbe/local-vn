@@ -28,6 +28,8 @@ test('WebUIは指定したPC内のAPIに画像生成を送り、画像を読み�
     assert.equal(data.negative_prompt, 'medieval town');
     assert.equal(data.width, 512);
     assert.equal(data.height, 1024);
+    assert.equal(data.enable_hr, false);
+    assert.equal(data.hr_scale, undefined);
     assert.ok(!data.override_settings);
     return Response.json({ images: [png] });
   });
@@ -35,6 +37,34 @@ test('WebUIは指定したPC内のAPIに画像生成を送り、画像を読み�
   assert.equal(fetch.mock.callCount(), 1);
   assert.equal(image.mime, 'image/png');
   assert.throws(() => createImageGenerator({ IMAGE_PROVIDER: 'webui', SD_WEBUI_URL: 'https://example.com' }), /PC内/u);
+});
+
+test('WebUIに毎回同じLoRAタグを送り、Hires. fixの二段目を指定する', async t => {
+  const generator = createImageGenerator({
+    IMAGE_PROVIDER: 'webui', SD_WEBUI_LORA: '<lora:画風:0.8>',
+    SD_WEBUI_HIRES_FIX: 'true', SD_WEBUI_HR_SCALE: '1.75', SD_WEBUI_HR_UPSCALER: 'Lanczos',
+    SD_WEBUI_HR_SECOND_PASS_STEPS: '16', SD_WEBUI_HR_DENOISING_STRENGTH: '0.4',
+  });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ images: [png] }));
+  await generator.generate({ prompt: 'standing character', negativePrompt: 'cropped feet' });
+  await generator.generate({ prompt: 'empty hallway' });
+  assert.equal(fetch.mock.callCount(), 2);
+  for (const [index, call] of fetch.mock.calls.entries()) {
+    const [url, { body }] = call.arguments;
+    assert.equal(url, 'http://127.0.0.1:7860/sdapi/v1/txt2img');
+    const { prompt, negative_prompt, enable_hr, hr_scale, hr_upscaler, hr_second_pass_steps, denoising_strength } = JSON.parse(body);
+    assert.equal(prompt, (index === 0 ? 'standing character' : 'empty hallway') + ', <lora:画風:0.8>');
+    assert.equal(negative_prompt, index === 0 ? 'cropped feet' : undefined);
+    assert.equal(enable_hr, true);
+    assert.equal(hr_scale, 1.75);
+    assert.equal(hr_upscaler, 'Lanczos');
+    assert.equal(hr_second_pass_steps, 16);
+    assert.equal(denoising_strength, 0.4);
+  }
+  assert.throws(() => createImageGenerator({ SD_WEBUI_LORA: '画風.safetensors' }), /SD_WEBUI_LORA/u);
+  assert.throws(() => createImageGenerator({
+    SD_WEBUI_HIRES_FIX: 'true', SD_WEBUI_WIDTH: '2048', SD_WEBUI_HEIGHT: '2048', SD_WEBUI_HR_SCALE: '3',
+  }), /Hires. fix/u);
 });
 
 test('ComfyUIはAPI形式のワークフローにプロンプトを渡し、履歴の画像を取得する', async t => {
