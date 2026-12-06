@@ -1,0 +1,134 @@
+import { randomInt } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { requestImage } from './deepinfra.js';
+import { decodeImage, fetchImageResponse, ImageError, readImageBytes, readImageJson } from './image-errors.js';
+
+function localAddress(value, setting) {
+  let address;
+  try { address = new URL(value); } catch { /* Report the setting below. */ }
+  if (!address || !['http:', 'https:'].includes(address.protocol)
+    || !['localhost', '127.0.0.1', '[::1]'].includes(address.hostname)
+    || address.username || address.password || address.pathname !== '/' || address.search || address.hash) {
+    throw new Error(`${setting} には http://127.0.0.1:7860 のようなPC内のURLを設定してください。`);
+  }
+  return address.origin;
+}
+
+function integerSetting(env, key, fallback, min, max, step = 1) {
+  const value = Number(env[key]?.trim() || fallback);
+  if (!Number.isInteger(value) || value < min || value > max || value % step) {
+    throw new Error(`${key} は ${min}〜${max} の ${step} 刻みで設定してください。`);
+  }
+  return value;
+}
+
+export function createImageGenerator(env, root) {
+  const provider = env.IMAGE_PROVIDER?.trim().toLowerCase() || 'deepinfra';
+  if (provider === 'deepinfra') {
+    const apiKey = env.DEEPINFRA_API_KEY?.trim();
+    return {
+      provider, label: 'DeepInfra', generate: apiKey ? ({ prompt }) => requestImage({ apiKey, prompt }) : undefined,
+      setup: '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。',
+    };
+  }
+  if (provider === 'webui') {
+    const base = localAddress(env.SD_WEBUI_URL?.trim() || 'http://127.0.0.1:7860', 'SD_WEBUI_URL');
+    const width = integerSetting(env, 'SD_WEBUI_WIDTH', 768, 256, 2048, 8);
+    const height = integerSetting(env, 'SD_WEBUI_HEIGHT', 1024, 256, 2048, 8);
+    const steps = integerSetting(env, 'SD_WEBUI_STEPS', 28, 1, 100);
+    const auth = env.SD_WEBUI_AUTH?.trim();
+    return { provider, label: 'Stable Diffusion WebUI', generate: async ({ prompt, negativePrompt }) => {
+      const signal = AbortSignal.timeout(300000);
+      const response = await localResponse(base, '/sdapi/v1/txt2img', {
+        signal, method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(auth && { Authorization: 'Basic ' + Buffer.from(auth).toString('base64') }) },
+        body: JSON.stringify({
+          prompt, negative_prompt: negativePrompt, width, height, steps, seed: -1,
+          batch_size: 1, n_iter: 1, send_images: true, save_images: false,
+        }),
+      }, 'txt2img');
+      return decodeImage((await readImageJson(response, signal))?.images?.[0]);
+    } };
+  }
+  if (provider === 'comfyui') {
+    const base = localAddress(env.COMFYUI_URL?.trim() || 'http://127.0.0.1:8188', 'COMFYUI_URL');
+    const workflow = resolve(root, env.COMFYUI_WORKFLOW?.trim() || 'data/comfyui-api.json');
+    return { provider, label: 'ComfyUI', generate: options => requestComfyImage(base, workflow, options) };
+  }
+  throw new Error('IMAGE_PROVIDER は deepinfra、webui、comfyui のいずれかを設定してください。');
+}
+
+async function localResponse(base, path, options, operation) {
+  const response = await fetchImageResponse(base + path, options);
+  if (!response.ok) {
+    const missingApi = response.status === 404 && operation === 'txt2img'
+      ? ' WebUIの起動オプションに --api を指定してください。' : '';
+    throw new ImageError('IMAGE_LOCAL_HTTP', `ローカル画像生成APIでエラーが発生しました（HTTP ${response.status}）。${missingApi}`,
+      { operation, status: response.status });
+  }
+  return response;
+}
+
+async function loadWorkflow(path, { prompt, negativePrompt }) {
+  let source;
+  try { source = await readFile(path, 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new ImageError('COMFY_WORKFLOW_MISSING', 'ComfyUIのAPI形式ワークフローが見つかりません。');
+    }
+    throw new ImageError('COMFY_WORKFLOW_READ', 'ComfyUIのAPI形式ワークフローを読み込めませんでした。');
+  }
+  let workflow;
+  try { workflow = JSON.parse(source.replace(/^\uFEFF/u, '')); }
+  catch {
+    throw new ImageError('COMFY_WORKFLOW_JSON', 'ComfyUIのワークフローが有効なJSONになっていません。');
+  }
+  let hasPrompt = false;
+  for (const node of Object.values(workflow ?? {})) {
+    for (const [key, value] of Object.entries(node?.inputs ?? {})) {
+      if (typeof value === 'string') {
+        hasPrompt ||= value.includes('__NOCTALITH_PROMPT__');
+        node.inputs[key] = value.replace(/__NOCTALITH_(PROMPT|NEGATIVE)__/gu,
+          (_, placeholder) => placeholder === 'PROMPT' ? prompt : negativePrompt);
+      } else if ((key === 'seed' || key === 'noise_seed') && Number.isInteger(value)) {
+        node.inputs[key] = randomInt(0x100000000);
+      }
+    }
+  }
+  if (!hasPrompt) {
+    throw new ImageError('COMFY_WORKFLOW_PROMPT', 'ComfyUIのワークフローで正のプロンプトに __NOCTALITH_PROMPT__ を指定してください。');
+  }
+  return workflow;
+}
+
+async function requestComfyImage(base, path, options) {
+  const workflow = await loadWorkflow(path, options);
+  const signal = AbortSignal.timeout(300000);
+  const request = await localResponse(base, '/prompt', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: workflow }),
+  }, 'prompt');
+  const { prompt_id: id } = await readImageJson(request, signal) ?? {};
+  if (typeof id !== 'string' || !/^[\da-z-]{1,64}$/iu.test(id)) {
+    throw new ImageError('COMFY_QUEUE', 'ComfyUIが画像生成の受付IDを返しませんでした。');
+  }
+  while (!signal.aborted) {
+    const response = await localResponse(base, '/history/' + id, { signal }, 'history');
+    const result = (await readImageJson(response, signal))?.[id];
+    if (result?.status?.status_str === 'error') throw new ImageError('COMFY_EXECUTION', 'ComfyUIでワークフローの実行が失敗しました。ComfyUIのログを確認してください。', { promptId: id });
+    const image = Object.values(result?.outputs ?? {}).flatMap(output => output.images ?? [])[0];
+    if (typeof image?.filename === 'string') {
+      const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder ?? '', type: image.type ?? 'output' });
+      const downloaded = await localResponse(base, '/view?' + query, { signal }, 'view');
+      try { return readImageBytes(Buffer.from(await downloaded.arrayBuffer())); }
+      catch (error) {
+        if (error instanceof ImageError) throw error;
+        throw new ImageError('COMFY_DOWNLOAD', 'ComfyUIから生成画像を読み込めませんでした。', { promptId: id });
+      }
+    }
+    if (result?.status?.completed) throw new ImageError('COMFY_OUTPUT', 'ComfyUIは完了しましたが画像がありません。Save Imageノードを確認してください。', { promptId: id });
+    await wait(800, undefined, { signal }).catch(() => {});
+  }
+  throw new ImageError('IMAGE_TIMEOUT', 'ComfyUIの画像生成が制限時間内に完了しませんでした。', { promptId: id });
+}

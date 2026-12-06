@@ -170,6 +170,10 @@
         <label class="settings-label">新しい場所の名前<input name="newPlace" maxlength="80" aria-describedby="location-help"></label>
         <p id="location-help">初回の移動時に背景を生成します。</p>
       </div>
+      <label id="background-retry-option" class="thinking-toggle" hidden><input name="regenerate" type="checkbox"> 背景を再生成する</label>
+      <label id="background-detail-option" class="settings-label" hidden>背景の説明（任意）
+        <textarea name="detail" rows="3" maxlength="450" placeholder="例　現代の筋トレルーム。ベンチとダンベルが並ぶ。"></textarea>
+      </label>
       <p class="dialog-error" role="status"></p>
       <div class="dialog-actions"><button type="submit" class="primary">移動する</button></div>
     </form>

@@ -66,6 +66,40 @@ npm.cmd run import-portraits -- "$env:USERPROFILE\Downloads\noctalith-comic-refe
 
 `*星灯りの庭園へ移動した*` や `*場面転換：星灯りの庭園*` で、新しい場所の背景を生成できます。場所を変更する画面では「＋ 新しい場所」を選んで名前を入力します。画像は場所とともに保存され、次回も選択できます。生成が失敗した場合は共通の背景を表示し、同じ場所を選び直すと画像生成を試せます。
 
+保存済みの背景を作り直す場合は、場所を選び「背景を再生成する」をチェックして「移動する」を押します。新しい場所の作成時と再生成時は「背景の説明」も指定できます。ローカルのモデルが日本語の場所名を拾いにくいときは、`modern Osaka streetscape, Japan` のように英語で特徴を書けます。
+
+## ローカルStable Diffusionで画像を生成する
+
+画像生成先は `package.json` と同じフォルダーの `.env.local` で選びます。会話と新規キャラの文章設定は、画面のモデル選択で指定した接続先を使います。
+
+### Stable Diffusion WebUI（AUTOMATIC1111／Forge）
+
+1. WebUIの起動オプションに `--api` を加えて起動します。Windowsの `webui-user.bat` では既存の `set COMMANDLINE_ARGS=` の末尾に追記できます。WebUIで使用するチェックポイントを選びます。 [WebUI API手順](https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API)
+2. NOCTALITHの `.env.local` に次を設定し、`npm.cmd start` で再起動します。
+
+```dotenv
+IMAGE_PROVIDER=webui
+SD_WEBUI_URL=http://127.0.0.1:7860
+```
+
+生成サイズの初期値は768×1024、ステップ数は28です。必要に応じて `SD_WEBUI_WIDTH`、`SD_WEBUI_HEIGHT`、`SD_WEBUI_STEPS` で調整できます。WebUIでAPI認証を設定している場合は `SD_WEBUI_AUTH=ユーザー名:パスワード` も指定できます。
+
+### ComfyUI
+
+1. 使うテキストから画像生成するワークフローの正のプロンプト欄に `__NOCTALITH_PROMPT__` を設定します。負のプロンプトも渡す場合は、負の欄に `__NOCTALITH_NEGATIVE__` を設定します。Save Imageノードを含め、API形式で書き出したJSONを `data/comfyui-api.json` に置きます。モデル・ステップ数・解像度はワークフローで設定します。
+2. ComfyUIを起動し、NOCTALITHの `.env.local` に次を設定して再起動します。 [ComfyUIのAPI例](https://github.com/Comfy-Org/ComfyUI/blob/master/script_examples/websockets_api_example.py)
+
+```dotenv
+IMAGE_PROVIDER=comfyui
+COMFYUI_URL=http://127.0.0.1:8188
+```
+
+別名で保存した場合は `COMFYUI_WORKFLOW` にワークフローのパスを設定します。DeepInfraで画像を生成するときは `IMAGE_PROVIDER=deepinfra` と `DEEPINFRA_API_KEY` を使います。
+
+### 画像生成の診断
+
+失敗時はPowerShellと `data/image-diagnostics/image-errors.jsonl` に、失敗コード、画像ID、使用中の接続先、判定に使った寸法や余白を記録します。`PORTRAIT_BACKGROUND` は四隅に不透明な画素が残った状態、`PORTRAIT_EDGE` は端の余白不足、`PORTRAIT_TOO_SHORT` と `PORTRAIT_TOO_WIDE` は人物の寸法に関する判定です。同時に該当した判定は `failedChecks` に並びます。受信できた立ち絵が加工で失敗した場合は、同じフォルダーに画像ID付きの元画像も保存します。
+
 画面上部の「キャラ設定」で、一人称・主人公の呼び方・口調・性格・基本設定・ミカドとの関係を確認・編集できます。変更は SQLite に保存され、次の生成から使われます。以前の版で取り込んだ資料の性格・基本設定・関係も表示したい場合は、上のコマンドで資料を取り込み直してください。
 
 同じ画面の「台詞集」では、登録済みキャラの場面別の台詞例を確認できます。ミカドを含む42人に444件を用意しました。会話相手の台詞例は、今回の話題に応じて最大3件を選択中のモデルに渡します。自動会話がオンの場合はミカドの台詞例も最大2件を渡します。[台詞集の制作資料と使い方](docs/dialogue-examples.md)
@@ -99,7 +133,7 @@ Copy-Item "$env:USERPROFILE\Downloads\intimate-dialogue-collection.txt" ".\data\
 
 接続先が返信を生成した後にアプリがJSONや話者の検証で保存を見送った場合も、API が報告した入力・出力トークンは消費されます。自動再試行や採用しなかった再生成にも使用量が発生します。空入力などでリクエストを送らなかった場合の生成トークンは0です。タイムアウトなどで使用量の応答を受け取れなかった場合は、アプリでは消費の有無を判定できません。履歴には保存に成功したターンの使用量を表示し、その生成時の自動再試行分も、API が返した値を合算します。請求額は利用した接続先の管理画面で確認してください。[DeepInfra](https://deepinfra.com/dash) · [Chutes](https://chutes.ai/)
 
-新しい人物の設定は、会話とは別の文章生成リクエストです。立ち絵と背景は DeepInfra の FLUX.1.1 Pro で生成します。人物の外見や場所の描写を画像用のプロンプトとして送ります。画像生成には別途使用料がかかります。生成した画像と設定は `data/noctalith.sqlite` に保存されます。[画像 API](https://docs.deepinfra.com/apis/image-generation)
+新しい人物の設定は、会話とは別の文章生成リクエストです。立ち絵と背景は、既定では DeepInfra の FLUX.1.1 Pro で生成します。この場合は人物の外見や場所の描写が DeepInfra に送られ、画像生成の使用料がかかります。ローカル画像生成を選ぶと、画像用のプロンプトはPC内のWebUIまたはComfyUIに送られます。生成した画像と設定は `data/noctalith.sqlite` に保存されます。[画像 API](https://docs.deepinfra.com/apis/image-generation)
 
 利用できるモデルの ID と参考料金は [クラウドモデルの比較メモ](docs/cloud-models.md) にまとめています。
 

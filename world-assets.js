@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { characterProfile, entranceNames } from './characters.js';
 import { chatModel, parseChatAnswer, requestChat } from './chat.js';
-import { requestImage } from './deepinfra.js';
+import { ImageError } from './image-errors.js';
 import { normalizePortrait } from './portrait-image.js';
 
 const normalize = name => name.normalize('NFKC').trim();
@@ -25,7 +27,7 @@ export function newCharacterNames(input, roster, protagonist) {
   return [...found];
 }
 
-export function createWorldAssets(db, imageApiKey) {
+export function createWorldAssets(db, generator, diagnosticsDirectory) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS world_assets (
       id TEXT PRIMARY KEY,
@@ -40,38 +42,39 @@ export function createWorldAssets(db, imageApiKey) {
   const save = db.prepare('INSERT OR IGNORE INTO world_assets (id, kind, record) VALUES (?, ?, ?)');
   const saveImage = db.prepare(`
     UPDATE world_assets
-    SET image = ?, mime = ?, record = json_set(record, '$.imageVersion', coalesce(json_extract(record, '$.imageVersion'), 0) + 1)
+    SET image = ?, mime = ?, record = json_remove(
+      json_set(record, '$.imageVersion', coalesce(json_extract(record, '$.imageVersion'), 0) + 1), '$.imageError'
+    )
     WHERE id = ?
   `);
+  const saveImageError = db.prepare("UPDATE world_assets SET record = json_set(record, '$.imageError', json(?)) WHERE id = ?");
+  const saveBackgroundDetail = db.prepare("UPDATE world_assets SET record = json_set(record, '$.backgroundDetail', ?) WHERE id = ?");
   const imageFor = db.prepare('SELECT image, mime FROM world_assets WHERE id = ? AND mime IS NOT NULL');
   const preparing = new Map();
   const imageJobs = new Map();
-  const failedImages = new Set();
 
   function asset(row) {
     const { imagePrompt, appearance, imageVersion, ...record } = JSON.parse(row.record);
     const portrait = row.id.startsWith('n');
-    const imageStatus = imageJobs.has(row.id) ? 'pending' : failedImages.has(row.id) ? 'failed' : undefined;
+    const imageStatus = imageJobs.has(row.id) ? 'pending' : record.imageError ? 'failed' : undefined;
     return { id: row.id, ...record, generated: true,
       imageStatus, ...(portrait && row.mime && imageVersion && { transparentPortrait: true }),
-      ...(row.mime && { [portrait ? 'portrait' : 'image']: '/generated/' + row.id + (portrait && imageVersion ? '?v=' + imageVersion : '') }) };
+      ...(row.mime && { [portrait ? 'portrait' : 'image']: '/generated/' + row.id + (imageVersion ? '?v=' + imageVersion : '') }) };
   }
 
   async function createRecord(id, kind, name, context) {
     const record = kind === 'character'
       ? await makeCharacter(name, context)
-      : { name, imagePrompt: `Fantasy visual novel background of the location “${name}” in a gothic palace world. ${context.detail ?? ''}. Vertical composition for mobile, eye-level perspective, detailed architecture, no people, no UI, no text.` };
+      : { name, backgroundDetail: context.detail ?? '' };
     save.run(id, kind, JSON.stringify(record));
   }
 
   function queueImage(row, regenerate = false) {
-    if (!imageApiKey || (row.mime && !regenerate)) return;
+    if (!generator.generate || (row.mime && !regenerate)) return;
     const { id } = row;
     if (!imageJobs.has(id)) {
-      failedImages.delete(id);
       imageJobs.set(id, generateImage(row).catch(error => {
-        failedImages.add(id);
-        console.warn(`DeepInfra の画像生成を完了できませんでした（${id}）`, error.message);
+        console.warn(`画像生成の診断情報を保存できませんでした（${id}）`, error.code ?? '');
       }).finally(() => imageJobs.delete(id)));
     }
     return imageJobs.get(id);
@@ -80,10 +83,27 @@ export function createWorldAssets(db, imageApiKey) {
   async function generateImage(row) {
     const record = JSON.parse(row.record);
     const isPortrait = row.id.startsWith('n');
-    const prompt = isPortrait ? portraitPrompt(record) : record.imagePrompt;
-    const { bytes, mime } = await requestImage({ apiKey: imageApiKey, prompt });
-    if (isPortrait) saveImage.run(await normalizePortrait(bytes), 'image/png', row.id);
-    else saveImage.run(bytes, mime, row.id);
+    const options = isPortrait ? {
+      prompt: portraitPrompt(record),
+      negativePrompt: 'close-up, cropped head, cropped feet, bust, scenery, gradient background, cast shadow, green clothing, text, watermark',
+    } : backgroundPrompt(record);
+    let original;
+    try {
+      original = await generator.generate(options);
+      if (isPortrait) saveImage.run(await normalizePortrait(original.bytes), 'image/png', row.id);
+      else saveImage.run(original.bytes, original.mime, row.id);
+    } catch (error) {
+      const known = error instanceof ImageError;
+      const failure = {
+        time: new Date().toISOString(), provider: generator.provider, id: row.id, kind: isPortrait ? 'portrait' : 'background',
+        code: known ? error.code : 'IMAGE_STORAGE',
+        message: known ? error.message : '生成した画像を保存できませんでした。',
+        ...(known && { details: error.details }),
+      };
+      console.warn(`${generator.label} の画像生成を完了できませんでした（${row.id}）`, JSON.stringify(failure));
+      saveImageError.run(JSON.stringify(failure), row.id);
+      if (diagnosticsDirectory) await saveDiagnostics(diagnosticsDirectory, failure, original);
+    }
   }
 
   function idFor(kind, name) {
@@ -100,7 +120,11 @@ export function createWorldAssets(db, imageApiKey) {
       await preparing.get(id);
       row = get.get(id);
     }
-    const job = queueImage(row);
+    if (kind === 'place' && context.regenerate && typeof context.detail === 'string' && !imageJobs.has(id)) {
+      saveBackgroundDetail.run(context.detail, id);
+      row = get.get(id);
+    }
+    const job = queueImage(row, context.regenerate);
     if (!context.deferImage) await job;
     return asset(get.get(id));
   }
@@ -119,6 +143,35 @@ export function createWorldAssets(db, imageApiKey) {
     },
     list: kind => list.all(kind).map(asset),
     imageFor: id => imageFor.get(id),
+  };
+}
+
+async function saveDiagnostics(directory, failure, original) {
+  await mkdir(directory, { recursive: true });
+  const suffix = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[original?.mime];
+  if (suffix && failure.code.startsWith('PORTRAIT_')) {
+    const timestamp = failure.time.replace(/[:.]/gu, '-');
+    const file = `${failure.id}-${timestamp}-rejected.${suffix}`;
+    await writeFile(join(directory, file), original.bytes);
+    failure = { ...failure, rawImage: file };
+  }
+  await appendFile(join(directory, 'image-errors.jsonl'), JSON.stringify(failure) + '\n');
+}
+
+function backgroundPrompt({ name, backgroundDetail }) {
+  let description = '';
+  let excluded = '';
+  if (/筋トレ|トレーニング(?:ルーム|室)|フィットネス|(?:^|の)ジム$/u.test(name)) {
+    description = 'Modern indoor strength-training gym. Visible dumbbell racks, barbells, power racks, benches, rubber flooring and overhead lighting.';
+    excluded = 'library, bookshelves, medieval decoration';
+  } else if (/^(?:大阪(?:府|市)?|Osaka(?:, Japan)?)$/iu.test(name)) {
+    description = 'Osaka, Japan, in the present day. Authentic contemporary Japanese urban streetscape with modern buildings and ordinary streets.';
+    excluded = 'medieval town, castle village, fantasy architecture';
+  }
+  const detail = backgroundDetail ? ` Use these requested visual details for this location: ${backgroundDetail}.` : '';
+  return {
+    prompt: `Background illustration of the named location “${name}”. ${description}${detail} Show the architecture and objects that belong to this specific destination. Use present-day surroundings for a modern location. Use a historical or fantasy style only when specified for this place. Vertical mobile composition at eye level, an empty environment, no characters, no interface, no lettering.`,
+    negativePrompt: ['people, character, portrait, watermark, text, interface', excluded].filter(Boolean).join(', '),
   };
 }
 

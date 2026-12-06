@@ -9,6 +9,7 @@ import { chatModel, chatProvider, chatProviders } from './chat.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
 import intro from './intro.json' with { type: 'json' };
 import { loadIntimateDialogue } from './intimate-dialogue.js';
+import { createImageGenerator } from './local-diffusion.js';
 import { locationFor, locations, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
@@ -39,7 +40,8 @@ db.exec(`
     value TEXT NOT NULL
   );
 `);
-const assets = createWorldAssets(db, apiKeys.deepinfra);
+const imageGenerator = createImageGenerator(process.env, root);
+const assets = createWorldAssets(db, imageGenerator, resolve(dirname(dbPath), 'image-diagnostics'));
 for (const character of assets.list('character')) sourceCast[character.id] = character;
 
 const get = db.prepare('SELECT * FROM sessions WHERE id = ?');
@@ -187,8 +189,8 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-async function placeAsset(place, detail) {
-  return locationFor(place) ?? await assets.ensure('place', place, { detail, deferImage: true });
+async function placeAsset(place, options = {}) {
+  return locationFor(place) ?? await assets.ensure('place', place, { ...options, deferImage: true });
 }
 
 async function makeTurn(session, history, raw, sceneBefore) {
@@ -211,7 +213,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
     cast[character.id] = withProfile(character.id, character);
   }
   const { scene, addressed, departed } = prepareScene(sceneBefore, input, cast, session.protagonist);
-  const background = scene.place !== sceneBefore.place ? placeAsset(scene.place, detail) : null;
+  const background = scene.place !== sceneBefore.place ? placeAsset(scene.place) : null;
   let reply;
   try {
     const [generated, place] = await Promise.all([
@@ -302,10 +304,11 @@ const publicLocations = locations.map(({ name, image, owner }) => ({ name, image
 function worldCatalogue() {
   const generatedCast = Object.fromEntries(assets.list('character').map(character => [character.id, character]));
   const roster = Object.fromEntries(Object.entries({ ...cast, ...generatedCast }).map(
-    ([id, { name, portrait, world, generated, imageStatus, transparentPortrait }]) =>
-      [id, { name, portrait, world, generated, imageStatus, transparentPortrait }],
+    ([id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait }]) =>
+      [id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait }],
   ));
-  return { cast: roster, locations: [...publicLocations, ...assets.list('place')], imageGenerationConfigured: Boolean(apiKeys.deepinfra) };
+  return { cast: roster, locations: [...publicLocations, ...assets.list('place')],
+    imageGenerationConfigured: Boolean(imageGenerator.generate), imageGenerationSetup: imageGenerator.setup };
 }
 
 function sendSession(res, status, session) {
@@ -319,7 +322,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && path === '/api/world') return json(res, 200, worldCatalogue());
     const portraitPath = path.match(/^\/api\/characters\/(n[a-f0-9]{24})\/portrait$/u);
     if (req.method === 'POST' && portraitPath) {
-      if (!apiKeys.deepinfra) throw new RequestError(503, '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。');
+      if (!imageGenerator.generate) throw new RequestError(503, imageGenerator.setup);
       if (!assets.regeneratePortrait(portraitPath[1])) throw new RequestError(404, '生成キャラクターが見つかりません。');
       return json(res, 202, worldCatalogue());
     }
@@ -394,9 +397,18 @@ const server = createServer(async (req, res) => {
     }
     if (action === 'location') {
       const name = field(data.place, '場所');
+      const regenerate = data.regenerate === true;
+      if (regenerate && !imageGenerator.generate) throw new RequestError(503, imageGenerator.setup);
+      let detail;
+      if (data.detail !== undefined) {
+        if (typeof data.detail !== 'string' || data.detail.length > 450) {
+          throw new RequestError(400, '背景の説明は450文字以内で入力してください。');
+        }
+        detail = data.detail.trim();
+      }
       generating.add(id);
       try {
-        const location = await placeAsset(name);
+        const location = await placeAsset(name, { detail, regenerate });
         if (location.name === session.scene.place) return sendSession(res, 200, session);
         const moved = store(session, { ...session, scene: { ...session.scene, place: location.name }, cursor: 0, awaitingReply: true });
         pending.delete(id);
@@ -441,4 +453,7 @@ const server = createServer(async (req, res) => {
 
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || '127.0.0.1';
-server.listen(port, host, () => console.log(`NOCTALITH listening on ${host}:${server.address().port}`));
+server.listen(port, host, () => {
+  console.log(`NOCTALITH listening on ${host}:${server.address().port}`);
+  if (imageGenerator.generate) console.log(`画像生成先 ${imageGenerator.label}`);
+});

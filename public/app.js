@@ -13,6 +13,7 @@ let session;
 let cast = {};
 let locations = [];
 let imageGenerationConfigured = false;
+let imageGenerationSetup = '';
 let candidate;
 let busy = false;
 let listScroll = 0;
@@ -29,6 +30,7 @@ function updateWorld(world) {
   cast = world.cast;
   locations = world.locations;
   imageGenerationConfigured = world.imageGenerationConfigured;
+  imageGenerationSetup = world.imageGenerationSetup;
   select('location-list').replaceChildren(...locations.map(({ name }) => new Option(name, name)));
   if ([...Object.values(cast), ...locations].some(asset => asset.imageStatus === 'pending')) {
     imagePoll = setTimeout(() => pollImages(version), 700);
@@ -169,11 +171,13 @@ function updatePortraitStatus() {
   }
   const place = locations.find(location => location.name === select('place').textContent);
   const missingBackground = session && place?.generated && !place.image;
-  if (missingBackground && imageGenerationConfigured && place.imageStatus !== 'pending') {
+  if (session && place?.imageStatus === 'failed') {
+    messages.push(`背景の生成に失敗しました［${place.imageError.code}］${place.imageError.message}`);
+  } else if (missingBackground && imageGenerationConfigured && place.imageStatus !== 'pending') {
     messages.push('背景を表示できません。同じ場所を選び直すと生成を試せます。');
   }
   if ((generated.length || missingBackground) && !imageGenerationConfigured) {
-    messages.push('新しい画像を生成するには .env.local に DEEPINFRA_API_KEY を設定してください。');
+    messages.push(imageGenerationSetup);
   }
   const message = messages.join(' ');
   select('portrait-status-text').textContent = message;
@@ -417,14 +421,29 @@ select('next').addEventListener('click', () => stepLine(1));
 
 const placePicker = locationForm.elements.namedItem('place');
 const newPlace = locationForm.elements.namedItem('newPlace');
+const backgroundRetry = locationForm.elements.namedItem('regenerate');
+const backgroundDetail = locationForm.elements.namedItem('detail');
+function toggleBackgroundDetail() {
+  const editing = !newPlace.disabled || (backgroundRetry.checked && !backgroundRetry.disabled);
+  select('background-detail-option').hidden = !editing;
+  backgroundDetail.disabled = !editing;
+}
 function toggleNewPlace() {
   const typing = placePicker.value === '__new__';
+  const location = locations.find(item => item.name === placePicker.value);
   select('new-place-option').hidden = !typing;
   newPlace.required = typing;
   newPlace.disabled = !typing;
+  const canRegenerate = location?.generated && imageGenerationConfigured;
+  select('background-retry-option').hidden = !canRegenerate;
+  backgroundRetry.disabled = !canRegenerate || location.imageStatus === 'pending';
+  backgroundRetry.checked = !backgroundRetry.disabled && !location.image;
+  backgroundDetail.value = location?.backgroundDetail ?? '';
+  toggleBackgroundDetail();
   if (typing) newPlace.focus();
 }
 placePicker.addEventListener('change', toggleNewPlace);
+backgroundRetry.addEventListener('change', toggleBackgroundDetail);
 select('location-button').addEventListener('click', () => {
   const groups = [['共用室', location => !location.privateRoom && !location.generated],
     ['自室', location => location.privateRoom], ['生成した場所', location => location.generated]].flatMap(([label, filter]) => {
@@ -446,7 +465,11 @@ locationForm.addEventListener('submit', event => {
   event.preventDefault();
   const status = locationForm.querySelector('.dialog-error');
   perform(async (active, post) => {
-    const saved = await post('location', { place: newPlace.disabled ? placePicker.value : newPlace.value });
+    const saved = await post('location', {
+      place: newPlace.disabled ? placePicker.value : newPlace.value,
+      regenerate: !backgroundRetry.disabled && backgroundRetry.checked,
+      detail: backgroundDetail.disabled ? undefined : backgroundDetail.value,
+    });
     if (session !== active) return;
     showSession(saved);
     locationDialog.close();
@@ -632,7 +655,9 @@ function renderProfilePortrait() {
   button.hidden = !character?.generated;
   button.disabled = pending || !imageGenerationConfigured;
   select('profile-image-loading').hidden = !pending;
-  select('profile-image-error').hidden = character?.imageStatus !== 'failed';
+  const error = select('profile-image-error');
+  error.hidden = character?.imageStatus !== 'failed';
+  error.textContent = error.hidden ? '' : `［${character.imageError.code}］${character.imageError.message}`;
 }
 
 async function loadCharacter() {

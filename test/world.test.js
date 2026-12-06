@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { cast } from '../characters.js';
 import { requestImage } from '../deepinfra.js';
+import { createImageGenerator } from '../local-diffusion.js';
 import { normalizePortrait } from '../portrait-image.js';
 import { prepareScene } from '../scenes.js';
 import { generateReply, opening, parseInput } from '../story.js';
 import { createWorldAssets, newCharacterNames } from '../world-assets.js';
+
+const testGenerator = createImageGenerator({ DEEPINFRA_API_KEY: 'test-only' });
 
 test('未登録の人物の登場と未登録の場所への移動を、名前の言及から区別する', () => {
   assert.deepEqual(newCharacterNames(parseInput('エリスのことを知っている？'), cast, 'ミカド'), []);
@@ -37,11 +43,11 @@ test('同時に同じ場所を生成しても一度だけ課金 API を呼び、
     });
     return Response.json({ data: [{ b64_json: png }] });
   });
-  const first = createWorldAssets(db, 'test-only');
+  const first = createWorldAssets(db, testGenerator);
   const [left, right] = await Promise.all([first.ensure('place', '星降る庭'), first.ensure('place', '星降る庭')]);
   assert.deepEqual(left, right);
-  assert.match(left.image, /^\/generated\/l[a-f0-9]+$/u);
-  const reopened = createWorldAssets(db, 'test-only');
+  assert.match(left.image, /^\/generated\/l[a-f0-9]+\?v=1$/u);
+  const reopened = createWorldAssets(db, testGenerator);
   assert.deepEqual(await reopened.ensure('place', '星降る庭'), left);
   assert.equal(reopened.imageFor(left.id).mime, 'image/png');
   assert.equal(fetch.mock.callCount(), 1);
@@ -54,6 +60,46 @@ test('画像生成の422では、入力値を出さずに検証項目を案内�
   await assert.rejects(requestImage({ apiKey: 'test-only', prompt: 'test prompt' }), {
     message: 'DeepInfra の画像生成に失敗しました（HTTP 422）。 検証項目 size',
   });
+});
+
+test('透過できなかった原因と判定前の画像を残し、再起動後も最新の失敗を確認できる', async t => {
+  const db = new DatabaseSync(':memory:');
+  const directory = await mkdtemp(join(tmpdir(), 'noctalith-diagnostics-'));
+  t.after(() => db.close());
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const bytes = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: 'white' } }).png().toBuffer();
+  const generator = { provider: 'webui', label: 'WebUI', generate: async () => ({ bytes, mime: 'image/png' }) };
+  const assets = createWorldAssets(db, generator, directory);
+  const failed = await assets.ensure('character', '試験のメイド');
+  assert.equal(failed.imageStatus, 'failed');
+  assert.equal(failed.imageError.code, 'PORTRAIT_BACKGROUND');
+  assert.deepEqual(failed.imageError.details.failedChecks, ['PORTRAIT_BACKGROUND', 'PORTRAIT_TOO_WIDE', 'PORTRAIT_EDGE']);
+  assert.equal(failed.imageError.details.requiredMargin, 8);
+  const log = JSON.parse(await readFile(join(directory, 'image-errors.jsonl'), 'utf8'));
+  assert.equal(log.id, failed.id);
+  assert.deepEqual(await readFile(join(directory, log.rawImage)), bytes);
+  assert.equal(createWorldAssets(db, generator, directory).get(failed.id).imageStatus, 'failed');
+});
+
+test('現代の場所を場所名に沿う背景で生成し、古い背景の再生成にも新しい指示が届く', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const calls = [];
+  const generator = { generate: async options => {
+    calls.push(options);
+    return { bytes: Buffer.from('mock-image'), mime: 'image/png' };
+  } };
+  const assets = createWorldAssets(db, generator);
+  const gym = await assets.ensure('place', '筋トレルーム');
+  const osaka = await assets.ensure('place', '大阪');
+  const replacement = await assets.ensure('place', '大阪', { regenerate: true, detail: 'A view of Umeda at noon' });
+  assert.match(calls[0].prompt, /dumbbell racks/u);
+  assert.match(calls[1].prompt, /Osaka, Japan, in the present day/u);
+  assert.match(calls[2].prompt, /A view of Umeda at noon/u);
+  assert.ok(calls.every(call => !call.prompt.includes('gothic palace')));
+  assert.match(gym.image, /\?v=1$/u);
+  assert.equal(replacement.id, osaka.id);
+  assert.match(replacement.image, /\?v=2$/u);
 });
 
 test('立ち絵の背景を透過し、登録済みキャラと同じ画像枠で頭の余白と足元をそろえる', async () => {
@@ -89,7 +135,7 @@ test('背景生成を待たずに場所を返し、完了後は同じ画像を�
   t.after(() => db.close());
   const { promise, resolve } = Promise.withResolvers();
   const fetch = t.mock.method(globalThis, 'fetch', () => promise);
-  const world = createWorldAssets(db, 'test-only');
+  const world = createWorldAssets(db, testGenerator);
   const place = await world.ensure('place', 'テストの中庭', { deferImage: true });
   assert.equal(place.imageStatus, 'pending');
   assert.equal(place.image, undefined);
@@ -98,7 +144,7 @@ test('背景生成を待たずに場所を返し、完了後は同じ画像を�
     data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR+sAAAAASUVORK5CYII=' }],
   }));
   const ready = await world.ensure('place', 'テストの中庭');
-  assert.equal(ready.image, '/generated/' + place.id);
+  assert.equal(ready.image, '/generated/' + place.id + '?v=1');
   assert.equal(ready.imageStatus, undefined);
   assert.equal(fetch.mock.callCount(), 1);
 });

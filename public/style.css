@@ -209,6 +209,9 @@ dialog::backdrop { background: #080c10bb; }
 .settings-status { font-size: 13px; margin: 8px 0 12px; }
 .settings-status:empty { display: none; }
 #thinking-option, #mikado-option, #new-place-option { margin-top: 14px; }
+#background-retry-option, #background-detail-option { margin-top: 14px; }
+#background-detail-option { display: block; }
+#background-detail-option textarea { margin-top: 6px; }
 #model-form .settings-label + .settings-label { display: block; margin-top: 12px; }
 .thinking-toggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
 .thinking-toggle input { width: auto; margin: 0; accent-color: var(--gold); }
