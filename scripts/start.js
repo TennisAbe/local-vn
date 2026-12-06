@@ -43,9 +43,9 @@ async function prepare() {
   await mkdir(data, { recursive: true });
   await copyNew(join(root, '.env.example'), config);
   process.loadEnvFile(config);
+  console.log(`設定ファイル ${config}`);
   if (!process.env.DEEPINFRA_API_KEY?.trim() && !process.env.CHUTES_API_KEY?.trim()) {
     console.log('会話を使う初回だけ .env.local に DeepInfra または Chutes の API キーを設定し、再起動してください。');
-    console.log(config);
   }
   const dialogue = 'intimate-dialogue-collection.txt';
   await copyNew(join(root, dialogue), join(data, dialogue));

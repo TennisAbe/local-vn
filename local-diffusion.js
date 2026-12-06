@@ -25,7 +25,7 @@ function integerSetting(env, key, fallback, min, max, step = 1) {
 }
 
 export function createImageGenerator(env, root) {
-  const provider = env.IMAGE_PROVIDER?.trim().toLowerCase() || 'deepinfra';
+  const provider = env.IMAGE_PROVIDER?.trim().toLowerCase() || 'webui';
   if (provider === 'deepinfra') {
     const apiKey = env.DEEPINFRA_API_KEY?.trim();
     return {

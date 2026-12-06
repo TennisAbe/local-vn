@@ -7,6 +7,16 @@ import { createImageGenerator } from '../local-diffusion.js';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR+sAAAAASUVORK5CYII=';
 
+test('会話用のDeepInfraキーがあっても、画像生成先の初期値はローカルWebUI', async t => {
+  const generator = createImageGenerator({ DEEPINFRA_API_KEY: 'test-only' });
+  assert.equal(generator.label, 'Stable Diffusion WebUI');
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('WebUI is offline'); });
+  await assert.rejects(generator.generate({ prompt: 'portrait' }));
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls[0].arguments[0], 'http://127.0.0.1:7860/sdapi/v1/txt2img');
+  assert.equal(createImageGenerator({ IMAGE_PROVIDER: 'deepinfra' }).provider, 'deepinfra');
+});
+
 test('WebUIは指定したPC内のAPIに画像生成を送り、画像を読み取る', async t => {
   const generator = createImageGenerator({
     IMAGE_PROVIDER: 'webui', SD_WEBUI_URL: 'http://127.0.0.1:7880', SD_WEBUI_WIDTH: '512',

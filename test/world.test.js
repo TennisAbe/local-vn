@@ -13,7 +13,7 @@ import { prepareScene } from '../scenes.js';
 import { generateReply, opening, parseInput } from '../story.js';
 import { createWorldAssets, newCharacterNames } from '../world-assets.js';
 
-const testGenerator = createImageGenerator({ DEEPINFRA_API_KEY: 'test-only' });
+const testGenerator = createImageGenerator({ IMAGE_PROVIDER: 'deepinfra', DEEPINFRA_API_KEY: 'test-only' });
 
 test('未登録の人物の登場と未登録の場所への移動を、名前の言及から区別する', () => {
   assert.deepEqual(newCharacterNames(parseInput('エリスのことを知っている？'), cast, 'ミカド'), []);

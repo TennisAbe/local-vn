@@ -30,7 +30,7 @@ npm.cmd start
 2. `package.json` があるフォルダーの `.env.local` に、`CHUTES_API_KEY=ここに発行したキー` を1行追加して保存します。初回起動時にファイルが作成されます。
 3. `npm.cmd start` で起動します。画面上部の「モデル選択」→「接続先」→「Chutes」を選びます。最初に比較するなら、一覧の **DeepSeek V4.1 Flash UNCENSORED** を選べます。ほかのモデルは「モデルIDを入力」から、Chutes のカタログに掲載されているIDを指定できます。[Chutes のモデル一覧](https://llm.chutes.ai/v1/models) · [候補と参考価格](docs/cloud-models.md#noctalith-から使える-chutes-のモデル)
 
-Chutes のキーだけで、既存の立ち絵と背景を使って会話できます。会話と新規キャラの文章設定は選択中の接続先を使います。新規の立ち絵・背景の画像生成には DeepInfra のキーを使います。画像も生成する場合は `.env.local` に両方のキーを設定してください。
+Chutes のキーで、既存の立ち絵と背景を使って会話できます。会話と新規キャラの文章設定は選択中の接続先を使います。新規の立ち絵と背景は、初期設定では同じPCで起動した Stable Diffusion WebUI が生成します。画像生成先として DeepInfra を選ぶ場合は、DeepInfra のキーも設定します。
 
 ## キャラクターの立ち絵
 
@@ -76,17 +76,19 @@ npm.cmd run import-expressions -- "$env:USERPROFILE\Downloads\noctalith-zeta-ima
 
 ## ローカルStable Diffusionで画像を生成する
 
-画像生成先は `package.json` と同じフォルダーの `.env.local` で選びます。会話と新規キャラの文章設定は、画面のモデル選択で指定した接続先を使います。
+画像生成先は `package.json` と同じフォルダーの `.env.local` で選びます。初期値は `webui` です。会話と新規キャラの文章設定は、画面のモデル選択で指定した接続先を使います。
 
 ### Stable Diffusion WebUI（AUTOMATIC1111／Forge）
 
 1. WebUIの起動オプションに `--api` を加えて起動します。Windowsの `webui-user.bat` では既存の `set COMMANDLINE_ARGS=` の末尾に追記できます。WebUIで使用するチェックポイントを選びます。 [WebUI API手順](https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API)
-2. NOCTALITHの `.env.local` に次を設定し、`npm.cmd start` で再起動します。
+2. NOCTALITHの `.env.local` に次を設定し、`npm.cmd start` で再起動します。既存の `IMAGE_PROVIDER=deepinfra` は下の行に置き換えます。
 
 ```dotenv
 IMAGE_PROVIDER=webui
 SD_WEBUI_URL=http://127.0.0.1:7860
 ```
+
+起動ログに設定ファイルの場所と「画像生成先 Stable Diffusion WebUI」が表示されます。WebUIが別のポートで起動した場合は `SD_WEBUI_URL` にそのポートを指定します。
 
 生成サイズの初期値は768×1024、ステップ数は28です。必要に応じて `SD_WEBUI_WIDTH`、`SD_WEBUI_HEIGHT`、`SD_WEBUI_STEPS` で調整できます。WebUIでAPI認証を設定している場合は `SD_WEBUI_AUTH=ユーザー名:パスワード` も指定できます。
 
