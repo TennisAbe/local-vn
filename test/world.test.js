@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,7 +11,7 @@ import { createImageGenerator } from '../local-diffusion.js';
 import { normalizePortrait } from '../portrait-image.js';
 import { prepareScene } from '../scenes.js';
 import { generateReply, opening, parseInput } from '../story.js';
-import { createWorldAssets, newCharacterNames } from '../world-assets.js';
+import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from '../world-assets.js';
 
 const testGenerator = createImageGenerator({ IMAGE_PROVIDER: 'deepinfra', DEEPINFRA_API_KEY: 'test-only' });
 
@@ -236,6 +236,48 @@ test('WebUIの背景判定に失敗した場合だけ構図を指定し直して
   assert.deepEqual(generation, { ...calls[1], seed: 2 });
   assert.equal((await assets.ensure('character', '試験のメイド')).portrait, character.portrait);
   assert.equal(calls.length, 2);
+});
+
+test('WebUIの立ち絵に共通プロンプトと外見を送り、再生成でもネガティブを固定する', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'noctalith-portrait-prompts-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const positive = 'solo, detailed illustration,';
+  const negative = 'bad anatomy, cropped body、upper body\r\n';
+  await Promise.all([
+    writeFile(join(dir, 'prompt.txt'), positive),
+    writeFile(join(dir, 'negative.txt'), '\uFEFF' + negative),
+  ]);
+  const templates = await loadPortraitPrompts(dir);
+  const blank = await sharp({ create: { width: 128, height: 160, channels: 3, background: 'white' } }).png().toBuffer();
+  const sprite = await sharp(Buffer.from(`
+    <svg width="128" height="160" xmlns="http://www.w3.org/2000/svg">
+      <rect width="128" height="160" fill="#c2dcf0"/>
+      <rect x="44" y="12" width="40" height="136" fill="#303039"/>
+    </svg>
+  `)).png().toBuffer();
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    requests.push(JSON.parse(body));
+    return Response.json({ images: [(requests.length === 1 ? blank : sprite).toString('base64')] });
+  });
+  const generator = createImageGenerator({ IMAGE_PROVIDER: 'webui', SD_WEBUI_LORA: '<lora:style:0.8>' });
+  const assets = createWorldAssets(db, generator, undefined, templates);
+  const character = await assets.ensure('character', '試験のメイド', { detail: 'silver hair, holding a tea tray' });
+  assert.equal(character.transparentPortrait, true);
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    assert.ok(request.prompt.startsWith(positive + ' silver hair, holding a tea tray,'));
+    assert.ok(request.prompt.endsWith('<lora:style:0.8>'));
+    assert.equal(request.negative_prompt, negative);
+  }
+  assert.match(requests[0].prompt, /white background/u);
+  assert.match(requests[1].prompt, /light blue background/u);
+  assert.equal(assets.portraitDetails(character.id).generation.negativePrompt, negative);
+  await assets.ensure('place', '星降る庭');
+  assert.match(requests[2].prompt, /^Background illustration/u);
+  assert.match(requests[2].negative_prompt, /people, character/u);
 });
 
 test('背景生成を待たずに場所を返し、完了後は同じ画像を再利用する', async t => {

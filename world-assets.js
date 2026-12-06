@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { characterProfile, entranceNames } from './characters.js';
 import { chatModel, parseChatAnswer, requestChat } from './chat.js';
@@ -28,7 +28,20 @@ export function newCharacterNames(input, roster, protagonist) {
   return [...found];
 }
 
-export function createWorldAssets(db, generator, diagnosticsDirectory) {
+export async function loadPortraitPrompts(directory) {
+  const [prompt, negativePrompt] = await Promise.all(['prompt.txt', 'negative.txt'].map(async filename => {
+    try {
+      const text = (await readFile(join(directory, filename), 'utf8')).replace(/^\uFEFF/u, '');
+      return text.trim() ? text : undefined;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    }
+  }));
+  return { prompt, negativePrompt };
+}
+
+export function createWorldAssets(db, generator, diagnosticsDirectory, portraitPrompts) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS world_assets (
       id TEXT PRIMARY KEY,
@@ -86,7 +99,7 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
     const record = JSON.parse(row.record);
     const isPortrait = row.id.startsWith('n');
     const webuiPortrait = isPortrait && generator.provider === 'webui';
-    const options = isPortrait ? portraitOptions(record, webuiPortrait) : backgroundPrompt(record);
+    const options = isPortrait ? portraitOptions(record, webuiPortrait, portraitPrompts) : backgroundPrompt(record);
     let original;
     let firstFailure;
     try {
@@ -101,7 +114,7 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
       } catch (error) {
         if (!webuiPortrait || !(error instanceof ImageError) || !retryablePortrait.has(error.code)) throw error;
         firstFailure = { code: error.code, details: error.details };
-        original = await generator.generate(portraitOptions(record, true, true));
+        original = await generator.generate(portraitOptions(record, true, portraitPrompts, true));
         image = await normalizePortrait(original.bytes);
       }
       saveImage.run(image, 'image/png', JSON.stringify(original.generation ?? null), row.id);
@@ -203,14 +216,20 @@ function storedAppearance(record) {
   return record.appearance || oldAppearance || '';
 }
 
-function portraitOptions(record, webui, retry = false) {
+function portraitOptions(record, webui, templates, retry = false) {
   const appearance = storedAppearance(record) || record.profile?.background || '';
   if (webui) {
     const framing = retry ? '(full body:1.45), (zoomed out:1.3), wide shot' : '(full body:1.35), wide shot';
     const backdrop = retry ? '(light blue background:1.35)' : '(white background:1.35)';
+    const composition = `standing, front view, centered, (simple background:1.3), ${backdrop}, flat solid color, head to toe, both shoes visible, blank space above head and below shoes`;
+    const base = templates?.prompt?.trimEnd();
+    const character = appearance || record.name;
     return {
-      prompt: `${framing}, solo, standing, front view, centered, (simple background:1.3), ${backdrop}, flat solid color, head to toe, both shoes visible, blank space above head and below shoes, anime visual novel sprite, ${appearance || record.name}`,
-      negativePrompt: 'close-up, cropped, out of frame, cropped head, cropped feet, upper body, scenery, horizon, floor, textured background, gradient background, cast shadow, border, text, watermark',
+      prompt: base
+        ? `${base}${base.endsWith(',') ? ' ' : ', '}${character}, ${framing}, ${composition}`
+        : `${framing}, solo, ${composition}, anime visual novel sprite, ${character}`,
+      negativePrompt: templates?.negativePrompt
+        ?? 'close-up, cropped, out of frame, cropped head, cropped feet, upper body, scenery, horizon, floor, textured background, gradient background, cast shadow, border, text, watermark',
     };
   }
   return {

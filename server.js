@@ -15,7 +15,7 @@ import { createImageGenerator } from './local-diffusion.js';
 import { locationFor, locations, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
-import { createWorldAssets, newCharacterNames } from './world-assets.js';
+import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from './world-assets.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const intimateDialogue = await loadIntimateDialogue(resolve(root, 'data/intimate-dialogue-collection.txt'));
@@ -44,7 +44,8 @@ db.exec(`
 `);
 const images = createCharacterImages(db, await loadExpressionFiles(resolve(root, 'data/expression-portraits')));
 const imageGenerator = createImageGenerator(process.env, root);
-const assets = createWorldAssets(db, imageGenerator, resolve(dirname(dbPath), 'image-diagnostics'));
+const portraitPrompts = imageGenerator.provider === 'webui' ? await loadPortraitPrompts(resolve(root, 'data')) : undefined;
+const assets = createWorldAssets(db, imageGenerator, resolve(dirname(dbPath), 'image-diagnostics'), portraitPrompts);
 for (const character of assets.list('character')) sourceCast[character.id] = character;
 
 const get = db.prepare('SELECT * FROM sessions WHERE id = ?');
@@ -539,4 +540,6 @@ const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {
   console.log(`NOCTALITH listening on ${host}:${server.address().port}`);
   if (imageGenerator.generate) console.log(`画像生成先 ${imageGenerator.label}`);
+  const promptFiles = [portraitPrompts?.prompt && 'data/prompt.txt', portraitPrompts?.negativePrompt && 'data/negative.txt'].filter(Boolean);
+  if (promptFiles.length) console.log(`立ち絵用プロンプト ${promptFiles.join('、')}`);
 });

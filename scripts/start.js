@@ -52,6 +52,14 @@ async function prepare() {
   await copyNew(join(downloads, dialogue), join(data, dialogue));
 
   const folders = [root, downloads].filter((path, index, all) => all.indexOf(path) === index);
+  const promptFiles = ['prompt.txt', 'negative.txt'];
+  for (const folder of folders) {
+    const sources = await Promise.all(promptFiles.map(filename => info(join(folder, filename))));
+    if (sources.every(file => file?.isFile())) {
+      for (const filename of promptFiles) await copyNew(join(folder, filename), join(data, filename));
+      break;
+    }
+  }
   const packs = (await Promise.all(folders.map(async folder => {
     const entries = await readdir(folder, { withFileTypes: true }).catch(error => {
       if (error.code === 'ENOENT') return [];
