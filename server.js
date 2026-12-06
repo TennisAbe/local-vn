@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { cleanCharacterImage, createCharacterImages, loadExpressionFiles } from './character-images.js';
+import { expressions } from './expressions.js';
 import { characterProfile, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
 import { chatModel, chatProvider, chatProviders } from './chat.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
@@ -40,6 +42,7 @@ db.exec(`
     value TEXT NOT NULL
   );
 `);
+const images = createCharacterImages(db, await loadExpressionFiles(resolve(root, 'data/expression-portraits')));
 const imageGenerator = createImageGenerator(process.env, root);
 const assets = createWorldAssets(db, imageGenerator, resolve(dirname(dbPath), 'image-diagnostics'));
 for (const character of assets.list('character')) sourceCast[character.id] = character;
@@ -92,10 +95,18 @@ function mikadoEnabled() {
 function withProfile(id, character) {
   return { ...character, profile: { ...characterProfile(character), ...setting('character:' + id, {}) } };
 }
+for (const [id, name] of Object.entries(setting('character-library:custom', {}))) {
+  sourceCast[id] = { name, world: '追加キャラクター' };
+}
+const hidden = new Set(setting('character-library:hidden', []));
 const cast = Object.fromEntries(Object.entries(sourceCast).map(([id, character]) => [id, withProfile(id, character)]));
 
+function activeCast() {
+  return Object.fromEntries(Object.entries(cast).filter(([id]) => !hidden.has(id)));
+}
+
 function newSession(id, title, protagonist, scene, intro = []) {
-  return { id, title, protagonist, scene: sceneWithParticipants(scene, cast), intro, turns: [], cursor: 0, updatedAt: new Date().toISOString() };
+  return { id, title, protagonist, scene: sceneWithParticipants(scene, activeCast()), intro, turns: [], cursor: 0, updatedAt: new Date().toISOString() };
 }
 db.prepare(`
   UPDATE sessions
@@ -112,7 +123,7 @@ class RequestError extends Error {
 
 function load(row) {
   const session = JSON.parse(row.state);
-  return { ...session, scene: resumeScene(session, cast), revision: row.revision };
+  return { ...session, scene: resumeScene(session, activeCast()), revision: row.revision };
 }
 
 function store(previous, next, touch = true) {
@@ -150,8 +161,9 @@ function field(value, name, max = 80) {
 }
 
 function sceneFrom(data) {
-  const companion = data?.companion ?? DEFAULT_COMPANION;
-  if (typeof companion !== 'string' || companion === PROTAGONIST || !Object.hasOwn(cast, companion)) {
+  const companions = Object.keys(activeCast()).filter(id => id !== PROTAGONIST);
+  const companion = data?.companion || (companions.includes(DEFAULT_COMPANION) ? DEFAULT_COMPANION : companions[0]) || null;
+  if (companion !== null && !companions.includes(companion)) {
     throw new RequestError(400, '登録済みの会話相手を選んでください。');
   }
   const place = field(data?.place, '場所');
@@ -160,11 +172,11 @@ function sceneFrom(data) {
     time: field(data?.time, '時間帯'),
     weather: field(data?.weather, '天候'),
     mood: field(data?.mood, '雰囲気'),
-    companion,
+    companion, participants: companion ? [companion] : [],
   };
 }
 
-async function body(req) {
+async function body(req, limit = 16000) {
   if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
     throw new RequestError(415, 'JSON 形式で送信してください。');
   }
@@ -172,7 +184,7 @@ async function body(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 16000) throw new RequestError(413, '入力が大きすぎます。');
+    if (size > limit) throw new RequestError(413, '入力が大きすぎます。');
     chunks.push(chunk);
   }
   try {
@@ -202,9 +214,10 @@ async function makeTurn(session, history, raw, sceneBefore) {
   const model = modelName(provider);
   const option = chatModel(provider, model);
   const chat = { provider, apiKey, model, thinking: thinkingFor(provider, option) };
-  const newPeople = newCharacterNames(input, cast, session.protagonist);
+  const newPeople = newCharacterNames(input, cast, session.protagonist)
+    .filter(name => ![...hidden].some(id => cast[id]?.name === name));
   const detail = input.filter(block => block.kind === 'narration').map(block => block.text).join(' ').slice(0, 450);
-  const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), cast, session.protagonist);
+  const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), activeCast(), session.protagonist);
   const characters = await Promise.all(newPeople.map(name => assets.ensure('character', name, {
     chat, place: tentative.scene.place, protagonist: session.protagonist, detail, deferImage: true,
   })));
@@ -212,13 +225,15 @@ async function makeTurn(session, history, raw, sceneBefore) {
     sourceCast[character.id] = character;
     cast[character.id] = withProfile(character.id, character);
   }
-  const { scene, addressed, departed } = prepareScene(sceneBefore, input, cast, session.protagonist);
+  const roster = activeCast();
+  const { scene, addressed, departed } = prepareScene(sceneBefore, input, roster, session.protagonist);
   const background = scene.place !== sceneBefore.place ? placeAsset(scene.place) : null;
   let reply;
   try {
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
-        ...chat, cast, sourceCast, addressed, departed, intimateDialogue,
+        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue,
+        portraitExpressions: id => Object.keys(images.forCharacter(id)),
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),
       background,
@@ -283,7 +298,8 @@ async function characterSettings(req, res, id) {
     throw new RequestError(405, 'この操作は利用できません。');
   }
   const character = cast[id];
-  const portrait = character.generated ? assets.get(id)?.portrait : character.portrait;
+  const portrait = images.forCharacter(id).neutral
+    ?? (character.generated ? assets.get(id)?.portrait : character.portrait);
   return json(res, 200, {
     id, name: character.name, portrait, profile: characterProfile(character),
     dialogueExamples: dialogueExamplesFor(id).map(([scene, , text]) => ({ scene, text })),
@@ -292,6 +308,7 @@ async function characterSettings(req, res, id) {
 
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/character-editor.js', ['character-editor.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ...locations.map(({ image }) => [image, [image.slice(1), 'image/webp']]),
@@ -305,9 +322,10 @@ function worldCatalogue() {
   const generatedCast = Object.fromEntries(assets.list('character').map(character => [character.id, character]));
   const roster = Object.fromEntries(Object.entries({ ...cast, ...generatedCast }).map(
     ([id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait }]) =>
-      [id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait }],
+      [id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait,
+        hidden: hidden.has(id), manual: id.startsWith('m'), expressions: images.forCharacter(id) }],
   ));
-  return { cast: roster, locations: [...publicLocations, ...assets.list('place')],
+  return { cast: roster, expressionLabels: expressions, locations: [...publicLocations, ...assets.list('place')],
     imageGenerationConfigured: Boolean(imageGenerator.generate), imageGenerationSetup: imageGenerator.setup };
 }
 
@@ -325,6 +343,65 @@ const server = createServer(async (req, res) => {
       if (!imageGenerator.generate) throw new RequestError(503, imageGenerator.setup);
       if (!assets.regeneratePortrait(portraitPath[1])) throw new RequestError(404, '生成キャラクターが見つかりません。');
       return json(res, 202, worldCatalogue());
+    }
+    if (req.method === 'POST' && path === '/api/characters') {
+      const { name: rawName } = await body(req);
+      const name = field(rawName, 'キャラクター名', 40);
+      if (Object.values(cast).some(character => character.name.normalize('NFKC') === name.normalize('NFKC'))) {
+        throw new RequestError(409, '同じ名前のキャラクターが登録されています。');
+      }
+      const id = 'm' + randomUUID().replaceAll('-', '');
+      const names = setting('character-library:custom', {});
+      putSetting.run('character-library:custom', JSON.stringify({ ...names, [id]: name }));
+      sourceCast[id] = { name, world: '追加キャラクター' };
+      cast[id] = withProfile(id, sourceCast[id]);
+      return json(res, 201, { id, world: worldCatalogue() });
+    }
+    const visibility = path.match(/^\/api\/characters\/([a-zA-Z0-9]+)\/visibility$/u);
+    if (req.method === 'POST' && visibility) {
+      const [, id] = visibility;
+      if (!Object.hasOwn(cast, id)) throw new RequestError(404, 'キャラクターが見つかりません。');
+      const { hidden: value } = await body(req);
+      if (typeof value !== 'boolean' || id === PROTAGONIST) {
+        throw new RequestError(400, '主人公は削除できません。');
+      }
+      const next = new Set(hidden);
+      if (value) next.add(id);
+      else next.delete(id);
+      putSetting.run('character-library:hidden', JSON.stringify([...next]));
+      if (value) hidden.add(id);
+      else hidden.delete(id);
+      pending.clear();
+      return json(res, 200, worldCatalogue());
+    }
+    const characterImage = path.match(/^\/(api\/characters|character-images)\/([a-zA-Z0-9]+)\/([a-z]+)$/u);
+    if (characterImage) {
+      const [, route, id, expression] = characterImage;
+      if (!Object.hasOwn(cast, id) || !Object.hasOwn(expressions, expression)) throw new RequestError(404, '対象の立ち絵が見つかりません。');
+      if (route === 'character-images' && req.method === 'GET') {
+        const asset = images.get(id, expression);
+        if (!asset) throw new RequestError(404, '立ち絵が未登録です。');
+        const data = asset.image ?? await readFile(asset.filename);
+        res.writeHead(200, { 'Content-Type': asset.image ? 'image/png' : 'image/webp', 'Cache-Control': 'private, no-cache' });
+        return res.end(data);
+      }
+      if (route === 'api/characters' && req.method === 'POST') {
+        const { image } = await body(req, 9_000_000);
+        if (image === null) images.remove(id, expression);
+        else {
+          const encoded = typeof image === 'string' && image.match(/^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/u);
+          if (!encoded) throw new RequestError(400, 'PNG、JPEG、WebP の画像を指定してください。');
+          let cleaned;
+          try {
+            cleaned = await cleanCharacterImage(Buffer.from(encoded[1], 'base64'));
+          } catch {
+            throw new RequestError(400, '画像を読み込めません。PNG、JPEG、WebP の静止画（最大2000万画素）を指定してください。');
+          }
+          images.save(id, expression, cleaned);
+        }
+        return json(res, 200, worldCatalogue());
+      }
+      throw new RequestError(405, 'この操作は利用できません。');
     }
     const characterPath = path.match(/^\/api\/characters\/([a-zA-Z0-9]+)$/);
     if (characterPath) return await characterSettings(req, res, characterPath[1]);

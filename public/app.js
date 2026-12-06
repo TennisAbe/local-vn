@@ -1,3 +1,5 @@
+import { createCharacterImageEditor } from './character-editor.js';
+
 const select = id => document.getElementById(id);
 const reply = select('reply');
 const notice = select('notice');
@@ -12,6 +14,7 @@ const characterPicker = select('character-picker');
 let session;
 let cast = {};
 let locations = [];
+let expressionLabels = {};
 let imageGenerationConfigured = false;
 let imageGenerationSetup = '';
 let candidate;
@@ -28,6 +31,7 @@ function updateWorld(world) {
   const version = ++worldVersion;
   clearTimeout(imagePoll);
   cast = world.cast;
+  expressionLabels = world.expressionLabels;
   locations = world.locations;
   imageGenerationConfigured = world.imageGenerationConfigured;
   imageGenerationSetup = world.imageGenerationSetup;
@@ -88,16 +92,47 @@ function speakerName(id) {
   return id === 'protagonist' ? session.protagonist : cast[id]?.name;
 }
 
-function portrait(image, character) {
+const preparedPortraits = new Map();
+
+function preloadPortrait(path) {
+  if (!preparedPortraits.has(path)) {
+    const preload = new Image();
+    preload.src = path;
+    preparedPortraits.set(path, preload.decode().catch(error => {
+      preparedPortraits.delete(path);
+      throw error;
+    }));
+    if (preparedPortraits.size > 24) preparedPortraits.delete(preparedPortraits.keys().next().value);
+  }
+  return preparedPortraits.get(path);
+}
+
+function portrait(image, character, expression = 'neutral') {
   image.alt = character?.name ?? '';
   image.toggleAttribute('data-generated', character?.generated === true);
-  image.toggleAttribute('data-transparent', character?.transparentPortrait === true);
-  const path = character?.portrait;
-  if (image.getAttribute('src') === (path ?? null)) return;
-  image.hidden = true;
-  delete image.dataset.failed;
-  if (path) image.src = path;
-  else image.removeAttribute('src');
+  const path = character?.expressions?.[expression]
+    ?? (expression === 'smile' ? character?.expressions?.happy : undefined)
+    ?? character?.expressions?.neutral ?? character?.portrait;
+  const request = path ?? '';
+  if (image.dataset.requested === request) return;
+  image.dataset.requested = request;
+  const show = () => {
+    image.toggleAttribute('data-transparent', character?.transparentPortrait === true || Boolean(character?.expressions?.neutral));
+    delete image.dataset.failed;
+    if (path) image.src = path;
+    else { image.hidden = true; image.removeAttribute('src'); }
+  };
+  if (!path || image.hidden || !image.hasAttribute('src')) show();
+  else if (image.getAttribute('src') !== path) {
+    // Decode the next image while the current one remains visible.
+    preloadPortrait(path).then(() => {
+      if (image.dataset.requested === request) show();
+    }).catch(() => {
+      if (image.dataset.requested !== request) return;
+      delete image.dataset.requested;
+      if (expression !== 'neutral') portrait(image, character);
+    });
+  }
 }
 
 function watchPortrait(image, onChange = () => {}) {
@@ -118,17 +153,34 @@ function renderPortraits(items, speaker, introStart) {
   const upcoming = new Set(items.slice(session.cursor + 1).map(block => block.arrival).filter(Boolean));
   const previousSpeakers = items.slice(introStart ?? 0, session.cursor).reverse().filter(block => block.kind === 'speech').map(block => block.speaker);
   const participants = introStart === undefined ? session.scene.participants : [speaker, ...previousSpeakers];
-  const present = [...new Set(participants)].filter(id => id !== 'protagonist' && Object.hasOwn(cast, id) && !upcoming.has(id));
+  const present = [...new Set(participants)].filter(id => id !== 'protagonist' && Object.hasOwn(cast, id) && !cast[id].hidden && !upcoming.has(id));
   const actor = Object.values(cast).find(character => character.name === session.protagonist);
   const lineup = [...(actor ? ['protagonist'] : []), ...present];
-  const priority = [speaker, previousSpeakers[0], session.scene.companion, 'protagonist', ...present];
+  const priority = [speaker, items[session.cursor]?.expressionActor, previousSpeakers[0], session.scene.companion, 'protagonist', ...present];
   const selected = [...new Set(priority)].filter(id => lineup.includes(id)).slice(0, 2);
   const visible = lineup.filter(id => selected.includes(id));
-  const signature = JSON.stringify(visible.map(id => [id, (id === 'protagonist' ? actor : cast[id])?.portrait]));
-  if (row.dataset.characters !== signature) {
-    row.dataset.characters = signature;
-    row.replaceChildren(...visible.map(id => {
-      const slot = element('div', '', 'cast-slot');
+  const moods = new Map();
+  if (introStart === undefined && session.turns.length) {
+    const earlier = session.awaitingReply ? session.turns.slice(-3) : session.turns.slice(-4, -1);
+    for (const turn of earlier.reverse()) {
+      if (turn.scene?.place !== session.scene.place) break;
+      for (const block of [...turn.blocks].reverse()) {
+        const actor = block.expressionActor ?? block.speaker;
+        if (block.expression && actor && !moods.has(actor)) moods.set(actor, block.expression);
+      }
+    }
+  }
+  for (const block of items.slice(introStart ?? 0, session.cursor + 1)) {
+    const actor = block.expressionActor ?? block.speaker;
+    if (block.expression && actor) moods.set(actor, block.expression);
+  }
+  const slots = new Map([...row.children].map(slot => [slot.dataset.character, slot]));
+  for (const [index, id] of visible.entries()) {
+    const character = id === 'protagonist' ? actor : cast[id];
+    let slot = slots.get(id);
+    slots.delete(id);
+    if (!slot) {
+      slot = element('div', '', 'cast-slot');
       slot.dataset.character = id;
       const image = element('img', '', 'cast-portrait');
       image.hidden = true;
@@ -139,14 +191,17 @@ function renderPortraits(items, speaker, introStart) {
       icon.setAttribute('aria-hidden', 'true');
       loading.prepend(icon);
       slot.append(image, loading);
-      portrait(image, id === 'protagonist' ? actor : cast[id]);
-      return slot;
-    }));
+    }
+    if (row.children[index] !== slot) row.insertBefore(slot, row.children[index] ?? null);
+    portrait(slot.firstElementChild, character, moods.get(id));
+    slot.dataset.speaking = String(id === speaker);
+    slot.lastElementChild.hidden = character?.imageStatus !== 'pending' || Boolean(character.expressions?.neutral);
   }
-  for (const slot of row.children) {
-    const character = slot.dataset.character === 'protagonist' ? actor : cast[slot.dataset.character];
-    slot.dataset.speaking = String(slot.dataset.character === speaker);
-    slot.lastElementChild.hidden = character?.imageStatus !== 'pending';
+  for (const slot of slots.values()) slot.remove();
+  for (const block of items.slice(session.cursor + 1, session.cursor + 4)) {
+    const id = block.expressionActor ?? block.speaker;
+    const path = cast[id]?.expressions?.[block.expression];
+    if (path) preloadPortrait(path).catch(() => {});
   }
   row.dataset.count = visible.length;
   row.classList.toggle('has-speaker', Boolean(speaker));
@@ -158,17 +213,21 @@ function updatePortraitStatus() {
   const missing = session ? [...select('cast-row').querySelectorAll('img')]
     .filter(image => image.alt && (!image.hasAttribute('src') || image.dataset.failed)) : [];
   const generated = missing.filter(image => image.hasAttribute('data-generated'));
+  const library = missing.filter(image => !image.hasAttribute('data-generated')
+    && !cast[image.parentElement.dataset.character]?.manual);
+  const manual = missing.filter(image => cast[image.parentElement.dataset.character]?.manual);
   const unavailable = generated.filter(image => cast[image.parentElement.dataset.character]?.imageStatus !== 'pending');
   if (unavailable.length && imageGenerationConfigured) {
     messages.push(`${unavailable.map(image => image.alt).join('・')}の立ち絵を表示できません。キャラ設定から再生成できます。`);
   }
-  const needsImport = !Object.values(cast).some(character => character.portrait && !character.generated);
-  select('portrait-help').hidden = !needsImport && missing.length === generated.length;
+  const needsImport = !Object.values(cast).some(character => (character.portrait || character.expressions?.neutral) && !character.generated);
+  select('portrait-help').hidden = !needsImport && !library.length;
   if (needsImport) {
     messages.push('既存キャラの立ち絵を表示するには、キャラクター資料を取り込んでください。');
-  } else if (missing.length > generated.length) {
-    messages.push(`${missing.filter(image => !image.hasAttribute('data-generated')).map(image => image.alt).join('・')}の立ち絵を読み込めません。data/portraits を確認してください。`);
+  } else if (library.length) {
+    messages.push(`${library.map(image => image.alt).join('・')}の立ち絵を読み込めません。キャラ資料を確認してください。`);
   }
+  if (manual.length) messages.push(`${manual.map(image => image.alt).join('・')}の立ち絵はキャラ設定で登録できます。`);
   const place = locations.find(location => location.name === select('place').textContent);
   const missingBackground = session && place?.generated && !place.image;
   if (session && place?.imageStatus === 'failed') {
@@ -205,7 +264,7 @@ function fillCompanions(form, active = 'shuka') {
   const picker = form.elements.namedItem('companion');
   const groups = new Map();
   for (const [id, character] of Object.entries(cast)) {
-    if (id === 'protagonist') continue;
+    if (id === 'protagonist' || character.hidden) continue;
     const label = character.world || '登場キャラ';
     if (!groups.has(label)) {
       const group = document.createElement('optgroup');
@@ -216,8 +275,8 @@ function fillCompanions(form, active = 'shuka') {
     option.value = id;
     groups.get(label).append(option);
   }
-  picker.replaceChildren(...groups.values());
-  picker.value = Object.hasOwn(cast, active) ? active : 'shuka';
+  picker.replaceChildren(...(groups.size ? groups.values() : [new Option('会話相手なし', '')]));
+  if (cast[active] && !cast[active].hidden) picker.value = active;
 }
 
 function controls() {
@@ -649,7 +708,7 @@ modelsForm.addEventListener('submit', async event => {
 
 function renderProfilePortrait() {
   const character = cast[characterPicker.value];
-  const pending = character?.imageStatus === 'pending';
+  const pending = character?.imageStatus === 'pending' && !character?.expressions?.neutral;
   portrait(select('profile-portrait'), character);
   const button = select('regenerate-portrait');
   button.hidden = !character?.generated;
@@ -671,6 +730,9 @@ async function loadCharacter() {
   examples.open = false;
   fields.disabled = submit.disabled = true;
   renderProfilePortrait();
+  characterImages.setCharacter(id, cast[id], expressionLabels);
+  select('character-visibility').hidden = id === 'protagonist';
+  select('character-visibility').textContent = cast[id]?.hidden ? '復元' : 'キャラを削除';
   status.textContent = '設定を読み込み中…';
   try {
     const { profile, dialogueExamples } = await request('/api/characters/' + encodeURIComponent(id));
@@ -687,9 +749,59 @@ async function loadCharacter() {
   }
 }
 
+function fillCharacterPicker(id) {
+  characterPicker.replaceChildren(...Object.entries(cast).map(([key, character]) =>
+    new Option(character.name + (character.hidden ? '（削除済み）' : ''), key)));
+  if (cast[id]) characterPicker.value = id;
+}
+
+const characterImages = createCharacterImageEditor(async (id, expression, image) => {
+  const world = await request('/api/characters/' + id + '/' + expression, { image });
+  updateWorld(world);
+  renderProfilePortrait();
+  if (session) renderSceneArtwork();
+  return cast[id];
+});
+
+select('add-character').addEventListener('click', async () => {
+  const name = select('new-character-name');
+  const button = select('add-character');
+  if (!name.value.trim()) { name.focus(); return; }
+  button.disabled = true;
+  try {
+    const { id, world } = await request('/api/characters', { name: name.value });
+    updateWorld(world);
+    fillCharacterPicker(id);
+    name.value = '';
+    await loadCharacter();
+    select('character-status').textContent = 'キャラクターを追加しました。';
+  } catch (error) {
+    select('character-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+select('character-visibility').addEventListener('click', async () => {
+  const id = characterPicker.value;
+  const character = cast[id];
+  const value = !character.hidden;
+  if (value && !confirm(`「${character.name}」を登場キャラクターから削除しますか？ この画面から復元できます。`)) return;
+  const button = select('character-visibility');
+  button.disabled = true;
+  try {
+    updateWorld(await request('/api/characters/' + id + '/visibility', { hidden: value }));
+    fillCharacterPicker(id);
+    if (session) renderSceneArtwork();
+    await loadCharacter();
+    select('character-status').textContent = value ? 'キャラクターを削除しました。' : 'キャラクターを復元しました。';
+  } catch (error) {
+    select('character-status').textContent = error.message;
+  } finally { button.disabled = false; }
+});
+
 select('characters-button').addEventListener('click', () => {
-  characterPicker.replaceChildren(...Object.entries(cast).map(([id, { name }]) => new Option(name, id)));
-  characterPicker.value = session ? companionId(session.scene) : 'shuka';
+  fillCharacterPicker(session ? companionId(session.scene) : 'shuka');
   select('characters-dialog').showModal();
   loadCharacter();
 });

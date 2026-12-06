@@ -7,12 +7,14 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env.local server.js",
+    "start": "node scripts/start.js",
     "dev": "node --env-file-if-exists=.env.local --watch server.js",
     "test": "node --test",
-    "import-portraits": "node scripts/import-portraits.js"
+    "import-portraits": "node scripts/import-portraits.js",
+    "import-expressions": "node scripts/import-expressions.js"
   },
   "dependencies": {
-    "sharp": "^0.34.5"
+    "sharp": "^0.34.5",
+    "yauzl": "^3.4.0"
   }
 }

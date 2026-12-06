@@ -1,6 +1,7 @@
 import { cast, characterProfile, characterPrompt, DEFAULT_COMPANION, dialogueCheck, entranceName, PROTAGONIST } from './characters.js';
 import { chatProviders, parseChatAnswer, readChatUsage, requestChat } from './chat.js';
 import { selectDialogueExamples } from './dialogue-examples.js';
+import { expressions, expressionId } from './expressions.js';
 import { selectIntimateDialogue } from './intimate-dialogue.js';
 import { ReplyFormatError, resolveSpeaker, validateBlocks } from './reply-blocks.js';
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
@@ -123,8 +124,13 @@ export async function generateReply(session, turns, input, config) {
   const exampleSpeaker = speaker ?? visitors[0];
   const example = {
     ...(speakAsMikado && input.some(block => block.kind === 'speech') && { playerLines: ['整えたミカドの台詞'] }),
-    blocks: [exampleSpeaker ? { kind: 'speech', speaker: exampleSpeaker, text: '台詞' } : { kind: 'narration', text: '地の文' }],
+    blocks: [exampleSpeaker ? { kind: 'speech', speaker: exampleSpeaker, text: '台詞', expression: 'smile' } : { kind: 'narration', text: '地の文' }],
   };
+  if (speakAsMikado && exampleSpeaker) example.blocks.push({
+    kind: 'speech', speaker: PROTAGONIST, text: '直前の台詞へのミカドの受け答え', expression: 'neutral',
+  });
+  const portraitExpressions = Object.fromEntries([...new Set([...participants, ...visitors, PROTAGONIST])]
+    .map(id => [id, config.portraitExpressions?.(id) ?? []]).filter(([, variants]) => variants.length > 0));
   const actorList = participants.map(id => `${id}（${roster[id].name}）`).join('、') || 'なし';
   const entranceRule = visitors.length ? `新しい話者を加える場合のみ、${visitors.join('、')} のいずれかの ID で entrance を付けてください。` : 'entrance は省略してください。';
   const references = new Map();
@@ -173,6 +179,10 @@ export async function generateReply(session, turns, input, config) {
     '誰が誰に何を頼み、何を望むかが伝わるようにしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。自然なやり取りを文量より優先してください。台詞は短い発話を軸に、地の文はその場の表情や仕草で会話の間を作ってください。',
     '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。JSON の blocks に台詞（kind=speech）と三人称の地の文（kind=narration）を入れます。各ブロックには kind と text、台詞には話者の ID を speaker に必ず指定してください。',
     ...(actions.length ? ['入力された地の文はアプリが先に表示します。blocks には書かれた行動が起きた瞬間の表情や息づかいなど、会話相手の新しい反応とその直後の続きを書いてください。入力文を繰り返したり、成立済みの出来事をもう一度起こそうとしたりしないでください。'] : []),
+    '台詞には、話者のその瞬間の気持ちが変わるところで expression を付けてください。' + JSON.stringify(expressions)
+      + '。地の文で特定の人物の表情が変わる場合は、その人物の ID を speaker に指定し expression を付けます。表情が変わらなければ省略できます。',
+    ...(Object.keys(portraitExpressions).length ? ['画像が登録されている表情（話者 ID ごと）。同じ意味なら登録済みの表情を優先し、平常に戻った場面では neutral にします。'
+      + JSON.stringify(portraitExpressions)] : []),
     '最終回答は JSON オブジェクト1個だけです。サンプルをそのまま書かず、今回の内容を記入してください。形式例：' + JSON.stringify(example),
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
@@ -181,6 +191,14 @@ export async function generateReply(session, turns, input, config) {
   let maxTokens = thinking ? 3072 : 1150;
   let usage;
   let failure;
+  const recordUsage = data => {
+    const tokens = readChatUsage(data?.usage);
+    if (tokens) usage = {
+      input: (usage?.input ?? 0) + tokens.input,
+      output: (usage?.output ?? 0) + tokens.output,
+      cached: (usage?.cached ?? 0) + tokens.cached,
+    };
+  };
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const data = await requestChat({
@@ -192,14 +210,7 @@ export async function generateReply(session, turns, input, config) {
       maxTokens,
       signal,
     });
-    const attemptUsage = readChatUsage(data?.usage);
-    if (attemptUsage) {
-      usage = {
-        input: (usage?.input ?? 0) + attemptUsage.input,
-        output: (usage?.output ?? 0) + attemptUsage.output,
-        cached: (usage?.cached ?? 0) + attemptUsage.cached,
-      };
-    }
+    recordUsage(data);
     const choice = data?.choices?.[0];
     if (choice?.finish_reason === 'content_filter') throw new Error(`${provider.name} が生成内容を制限しました。`);
     let reply, requested, arrival;
@@ -271,6 +282,37 @@ export async function generateReply(session, turns, input, config) {
     }
     const removedAllSpeech = requested.some(block => block.kind === 'speech') && !speeches.length;
     if (blocks.length && !removedAllSpeech) {
+      if (speakAsMikado && speeches.length && !mikadoSpoke) {
+        const lastSpeech = speeches.at(-1);
+        try {
+          const completion = await requestChat({
+            provider, apiKey: config.apiKey, model: config.model, thinking, maxTokens: thinking ? 2304 : 300,
+            signal: AbortSignal.any([signal, AbortSignal.timeout(thinking ? 30000 : 12000)]),
+            messages: [
+              { role: 'system', content: `日本語のビジュアルノベルの主人公「${protagonist}」として、直前の相手の台詞に短く返します。
+${protagonistContext}
+説明や地の文は不要です。聞き返し、相づち、ツッコミなど1回だけ。入力を繰り返さず、新しい約束や決断はしません。
+JSON 形式は {"text":"主人公の台詞","expression":"neutral"} です。expression は ${Object.keys(expressions).join('、')} のいずれかです。` },
+              { role: 'user', content: JSON.stringify({ input, place: scene.place,
+                replies: speeches.map(({ speaker: id, text }) => ({ name: roster[id].name, text })) }) },
+            ],
+          });
+          recordUsage(completion);
+          const answer = parseChatAnswer(completion?.choices?.[0], provider);
+          const line = typeof answer?.text === 'string' ? answer.text.trim() : '';
+          const key = normalizeText(line);
+          const expression = expressionId(answer?.expression);
+          if (key && line.length <= 180 && !/[\r\n]/u.test(line) && !mikadoCheck?.(line)
+            && !playerText.has(key) && !protagonistText.has(key) && !seen.has('speech:' + key)
+            && !speeches.some(block => normalizeText(block.text) === key)) {
+            blocks.splice(blocks.indexOf(lastSpeech) + 1, 0, {
+              kind: 'speech', speaker: PROTAGONIST, text: line, ...(expression && { expression }),
+            });
+          }
+        } catch (error) {
+          console.warn('ミカドの自動返答を補完できませんでした。', error.name);
+        }
+      }
       const voices = [...new Set(speeches.map(block => block.speaker))].map(id => {
         const { name } = roster[id];
         const { pronoun, address } = characterProfile(roster[id]);

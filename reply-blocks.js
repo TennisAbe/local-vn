@@ -1,3 +1,4 @@
+import { expressionId } from './expressions.js';
 import { cast, characterCues, DEFAULT_COMPANION, PROTAGONIST } from './characters.js';
 
 const normalize = value => typeof value === 'string' ? value.normalize('NFKC').trim().toLowerCase() : '';
@@ -10,7 +11,7 @@ export function resolveSpeaker(value, participants, roster) {
   const label = normalize(value);
   if (!label) return undefined;
   const exactId = participants.find(id => normalize(id) === label);
-  const names = participants.filter(id => normalize(roster[id].name) === label);
+  const names = participants.filter(id => normalize(roster[id]?.name) === label);
   return exactId ?? (names.length === 1 ? names[0] : undefined);
 }
 
@@ -21,7 +22,11 @@ function readBlock(block, present, roster, index, allowProtagonist) {
   if (!text || text.length > 1200) throw new ReplyFormatError(`${position}に有効な text がありません。`);
   const kindValue = block.kind ?? block.type;
   const kind = normalize(kindValue);
-  if (narrationKinds.has(kind)) return { kind: 'narration', text };
+  const expression = expressionId(block.expression);
+  if (narrationKinds.has(kind)) {
+    const actor = expression && resolveSpeaker(block.speaker, [...present, PROTAGONIST], roster);
+    return { kind: 'narration', text, ...(actor && { expression, expressionActor: actor }) };
+  }
 
   const prefix = text.match(/^([^:：\n「]{1,60})[:：]\s*([\s\S]+)$|^\*\*([^*\n]{1,60})\*\*\s*([\s\S]+)$|^([^「\n]{1,60})「([^「」]+)」$/u);
   const named = prefix && resolveSpeaker(prefix[1] ?? prefix[3] ?? prefix[5], Object.keys(roster), roster);
@@ -36,7 +41,7 @@ function readBlock(block, present, roster, index, allowProtagonist) {
   if (!speaker || (named && named !== speaker)) {
     throw new ReplyFormatError(`${position}の話者を確認できません。台詞の speaker は発言時にその場にいる人物の ID を指定してください。`);
   }
-  return { kind: 'speech', speaker, text: named ? (prefix[2] ?? prefix[4] ?? prefix[6]).trim() : text };
+  return { kind: 'speech', speaker, text: named ? (prefix[2] ?? prefix[4] ?? prefix[6]).trim() : text, ...(expression && { expression }) };
 }
 
 export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster = cast, maxBlocks = 8,

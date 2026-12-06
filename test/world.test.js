@@ -175,3 +175,46 @@ test('ミカドは入力を整え、相手のあとに一度だけ自動で話�
   ]);
   assert.equal(result.blocks[0].playerInput, true);
 });
+
+test('ミカドの台詞が省略されたら、その一言だけ補って使用量を合算する', async t => {
+  let calls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, request) => {
+    const payload = JSON.parse(request.body);
+    const answer = ++calls === 1 ? { blocks: [
+      { kind: 'speech', speaker: 'shuka', text: 'もう済ませたぞ、若様。', expression: '喜び' },
+      { kind: 'narration', speaker: 'shuka', text: 'シュカは扇を閉じた。', expression: '通常' },
+    ] } : { text: 'ありがと。鍵は持ったか？', expression: '疑問' };
+    if (calls === 1) assert.match(payload.messages[0].content, /"speaker":"protagonist","text":"直前の台詞/u);
+    else assert.match(payload.messages.at(-1).content, /もう済ませたぞ/u);
+    return Response.json({
+      usage: { prompt_tokens: calls * 10, completion_tokens: calls },
+      choices: [{ message: { content: JSON.stringify(answer) } }],
+    });
+  });
+  const result = await generateReply({ scene: opening }, [], parseInput('シュカ準備できた？'), {
+    model: 'Qwen/Qwen3-235B-A22B-Instruct-2507', apiKey: 'test-only', speakAsMikado: true,
+  });
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(result.blocks.map(({ speaker, expression, expressionActor }) => [speaker, expression, expressionActor]), [
+    ['protagonist', undefined, undefined],
+    ['shuka', 'happy', undefined],
+    ['protagonist', 'puzzled', undefined],
+    [undefined, 'neutral', 'shuka'],
+  ]);
+  assert.deepEqual(result.usage, { input: 30, output: 3, cached: 0 });
+});
+
+test('ミカドの補完に失敗しても、生成済みの返答を残す', async t => {
+  let calls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    if (++calls > 1) throw new Error('test connection dropped');
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      blocks: [{ kind: 'speech', speaker: 'shuka', text: 'もちろんじゃ、若様。' }],
+    }) } }] });
+  });
+  const result = await generateReply({ scene: opening }, [], parseInput('シュカも行くか？'), {
+    model: 'Qwen/Qwen3-235B-A22B-Instruct-2507', apiKey: 'test-only', speakAsMikado: true,
+  });
+  assert.equal(result.blocks.at(-1).speaker, 'shuka');
+  assert.equal(fetch.mock.callCount(), 2);
+});
