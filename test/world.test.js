@@ -214,8 +214,8 @@ test('背景生成を待たずに場所を返し、完了後は同じ画像を�
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('ミカドは入力を整え、相手のあとに一度だけ自動で話す', async t => {
-  t.mock.method(globalThis, 'fetch', async (url, request) => {
+test('ミカドは入力を整え、相手との複数の受け答えを順番どおりに残す', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, request) => {
     const payload = JSON.parse(request.body);
     assert.ok(!Object.hasOwn(payload, 'reasoning_effort'));
     return Response.json({ choices: [{ message: { content: JSON.stringify({
@@ -223,8 +223,10 @@ test('ミカドは入力を整え、相手のあとに一度だけ自動で話�
       blocks: [
         { kind: 'speech', speaker: 'protagonist', text: '相手より先に喋る台詞' },
         { kind: 'speech', speaker: 'shuka', text: 'もう済ませたぞ、若様。' },
-        { kind: 'speech', speaker: 'ミカド', text: 'じゃあ、そろそろ出るか。' },
-        { kind: 'speech', speaker: 'protagonist', text: '二度目の自動返答' },
+        { kind: 'speech', speaker: 'ミカド', text: '助かる。雨具はどこだ？' },
+        { kind: 'speech', speaker: 'shuka', text: '玄関に置いておいたぞ、若様。' },
+        { kind: 'speech', speaker: 'protagonist', text: 'じゃあ、玄関で待ってるぞ。' },
+        { kind: 'speech', speaker: 'shuka', text: 'うむ、すぐに行く。' },
       ],
     }) } }] });
   });
@@ -236,9 +238,13 @@ test('ミカドは入力を整え、相手のあとに一度だけ自動で話�
   assert.deepEqual(result.blocks.map(({ speaker, text }) => [speaker, text]), [
     ['protagonist', 'シュカ、支度はできたか？'],
     ['shuka', 'もう済ませたぞ、若様。'],
-    ['protagonist', 'じゃあ、そろそろ出るか。'],
+    ['protagonist', '助かる。雨具はどこだ？'],
+    ['shuka', '玄関に置いておいたぞ、若様。'],
+    ['protagonist', 'じゃあ、玄関で待ってるぞ。'],
+    ['shuka', 'うむ、すぐに行く。'],
   ]);
   assert.equal(result.blocks[0].playerInput, true);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test('ミカドの台詞が省略されたら、その一言だけ補って使用量を合算する', async t => {

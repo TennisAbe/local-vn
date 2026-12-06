@@ -126,9 +126,11 @@ export async function generateReply(session, turns, input, config) {
     ...(speakAsMikado && input.some(block => block.kind === 'speech') && { playerLines: ['整えたミカドの台詞'] }),
     blocks: [exampleSpeaker ? { kind: 'speech', speaker: exampleSpeaker, text: '台詞', expression: 'smile' } : { kind: 'narration', text: '地の文' }],
   };
-  if (speakAsMikado && exampleSpeaker) example.blocks.push({
-    kind: 'speech', speaker: PROTAGONIST, text: '直前の台詞へのミカドの受け答え', expression: 'neutral',
-  });
+  if (speakAsMikado && exampleSpeaker) example.blocks.push(
+    { kind: 'speech', speaker: PROTAGONIST, text: '直前の台詞へのミカドの受け答え', expression: 'neutral' },
+    { kind: 'speech', speaker: exampleSpeaker, text: 'ミカドの台詞を受けた次の返答' },
+    { kind: 'speech', speaker: PROTAGONIST, text: '会話の続きに必要なミカドの台詞' },
+  );
   const portraitExpressions = Object.fromEntries([...new Set([...participants, ...visitors, PROTAGONIST])]
     .map(id => [id, config.portraitExpressions?.(id) ?? []]).filter(([, variants]) => variants.length > 0));
   const actorList = participants.map(id => `${id}（${roster[id].name}）`).join('、') || 'なし';
@@ -173,7 +175,7 @@ export async function generateReply(session, turns, input, config) {
     '過去の会話を転載しないでください。入力にない主人公の行動や内心を地の文で決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
     ...(speakAsMikado ? [
       'playerLines は、最後の user の speech だけを原順序でミカドらしく整えた文字列の配列です。speech ごとに1件。元の意味・相手・質問・提案を守り、足さなくてよい台詞は元のままにしてください。地の文は含めません。',
-      'blocks は相手の返答から書き、相手が話したあと、ミカドの短い自然な受け答えを1回だけ speaker=protagonist で入れてください。聞き返し、ツッコミ、相づちなどで今の話題を深めてください。ミカドに新しい約束や重要な決断はさせません。その後、自然なら相手が一言返します。会話相手がいなければミカドの自動返答も不要です。playerLines は再掲しません。',
+      'blocks は会話相手の返答から書き、相手が話したあとにミカドの短い自然な受け答えを speaker=protagonist で入れてください。会話が続くときは相手とミカドのやり取りを必要なだけ続け、相手が質問や誘いに答える場合は、その前に質問や誘いの台詞を表示してください。発言の回数は会話の流れに合わせます。ミカドに新しい約束や重要な決断はさせません。会話相手がいなければミカドの自動返答も不要です。playerLines は再掲しません。',
     ] : ['最後の user の言葉を転載しないでください。主人公の台詞は含めません。']),
     '台詞には、声に出して自然な口語を使ってください。直前の言葉への一言が先です。キャラや場面に合うところで、即答、聞き返し、ツッコミ、言い直しを使い、本音が漏れるタイミングでも人物らしさを出してください。驚きや勢いは「！」、聞き返しや戸惑いは「？」など、声が変わるところに使い、静かに返す人物の間や短さも大切にしてください。',
     '誰が誰に何を頼み、何を望むかが伝わるようにしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。自然なやり取りを文量より優先してください。台詞は短い発話を軸に、地の文はその場の表情や仕草で会話の間を作ってください。',
@@ -254,7 +256,7 @@ export async function generateReply(session, turns, input, config) {
         || (block.kind === 'speech' && intimateReferenceTexts.has(text))) return false;
       if (block.kind === 'speech') {
         if (block.speaker === PROTAGONIST) {
-          if (!npcSpoke || mikadoSpoke || mikadoCheck?.(block.text)) return false;
+          if (!npcSpoke || mikadoCheck?.(block.text)) return false;
           mikadoSpoke = true;
         } else {
           npcSpoke = true;
@@ -291,7 +293,7 @@ export async function generateReply(session, turns, input, config) {
             messages: [
               { role: 'system', content: `日本語のビジュアルノベルの主人公「${protagonist}」として、直前の相手の台詞に短く返します。
 ${protagonistContext}
-説明や地の文は不要です。聞き返し、相づち、ツッコミなど1回だけ。入力を繰り返さず、新しい約束や決断はしません。
+説明や地の文は不要です。聞き返し、相づち、ツッコミなどの短い台詞を書きます。入力を繰り返さず、新しい約束や決断はしません。
 JSON 形式は {"text":"主人公の台詞","expression":"neutral"} です。expression は ${Object.keys(expressions).join('、')} のいずれかです。` },
               { role: 'user', content: JSON.stringify({ input, place: scene.place,
                 replies: speeches.map(({ speaker: id, text }) => ({ name: roster[id].name, text })) }) },
