@@ -173,10 +173,14 @@ test('WebUIの背景判定に失敗した場合だけ構図を指定し直して
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const calls = [];
-  const assets = createWorldAssets(db, { provider: 'webui', label: 'WebUI', async generate(options) {
+  const generator = { provider: 'webui', label: 'WebUI', async generate(options) {
     calls.push(options);
-    return { bytes: calls.length === 1 ? invalid : valid, mime: 'image/png' };
-  } });
+    return {
+      bytes: calls.length === 1 ? invalid : valid, mime: 'image/png',
+      generation: { ...options, seed: calls.length },
+    };
+  } };
+  const assets = createWorldAssets(db, generator);
   const character = await assets.ensure('character', '試験のメイド');
   assert.equal(calls.length, 2);
   assert.match(calls[0].prompt, /white background/u);
@@ -184,6 +188,9 @@ test('WebUIの背景判定に失敗した場合だけ構図を指定し直して
   assert.equal(character.transparentPortrait, true);
   assert.equal(character.imageError, undefined);
   assert.match(character.portrait, /\?v=1$/u);
+  assert.equal(character.portraitGeneration, undefined);
+  const { generation } = createWorldAssets(db, generator).portraitDetails(character.id);
+  assert.deepEqual(generation, { ...calls[1], seed: 2 });
   assert.equal((await assets.ensure('character', '試験のメイド')).portrait, character.portrait);
   assert.equal(calls.length, 2);
 });

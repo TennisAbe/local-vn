@@ -101,6 +101,8 @@ SD_WEBUI_HIRES_FIX=true
 
 Hires. fixの初期値は1.5倍、Lanczos、追加14ステップ、Denoising strength 0.35です。それぞれ `SD_WEBUI_HR_SCALE`、`SD_WEBUI_HR_UPSCALER`、`SD_WEBUI_HR_SECOND_PASS_STEPS`、`SD_WEBUI_HR_DENOISING_STRENGTH` で変更できます。`SD_WEBUI_HIRES_FIX=false` で無効になります。
 
+WebUIで立ち絵を生成したあと、「キャラ設定」でキャラを選び「立ち絵の生成プロンプト」を開くと、実際に送った正・ネガティブプロンプト、LoRAタグ、生成設定、WebUIが返したSeedを確認できます。以前に生成した画像は、WebUIの元PNGが残っていれば「PNG Info」で確認できます。
+
 立ち絵の生成では、WebUIに全身と単色背景を指定します。NOCTALITHは画像の外周からつながる単色背景を透過します。背景分離や構図の判定に失敗した場合は、構図と背景色の指示を変えてWebUIで1回再生成します。
 
 ### ComfyUI
@@ -152,7 +154,7 @@ Copy-Item "$env:USERPROFILE\Downloads\intimate-dialogue-collection.txt" ".\data\
 
 接続先が返信を生成した後にアプリがJSONや話者の検証で保存を見送った場合も、API が報告した入力・出力トークンは消費されます。自動再試行や採用しなかった再生成にも使用量が発生します。空入力などでリクエストを送らなかった場合の生成トークンは0です。タイムアウトなどで使用量の応答を受け取れなかった場合は、アプリでは消費の有無を判定できません。履歴には保存に成功したターンの使用量を表示し、その生成時の自動再試行分も、API が返した値を合算します。請求額は利用した接続先の管理画面で確認してください。[DeepInfra](https://deepinfra.com/dash) · [Chutes](https://chutes.ai/)
 
-新しい人物の設定は、会話とは別の文章生成リクエストです。立ち絵と背景は、既定では DeepInfra の FLUX.1.1 Pro で生成します。この場合は人物の外見や場所の描写が DeepInfra に送られ、画像生成の使用料がかかります。ローカル画像生成を選ぶと、画像用のプロンプトはPC内のWebUIまたはComfyUIに送られます。生成した画像と設定は `data/noctalith.sqlite` に保存されます。[画像 API](https://docs.deepinfra.com/apis/image-generation)
+新しい人物の設定は、会話とは別の文章生成リクエストです。立ち絵と背景のプロンプトは、初期設定ではPC内のStable Diffusion WebUIに送られます。ComfyUIを選んだ場合もPC内で処理します。DeepInfraを選んだ場合は人物の外見や場所の描写がDeepInfraに送られ、画像生成の使用料がかかります。生成した画像と設定は `data/noctalith.sqlite` に保存されます。[画像 API](https://docs.deepinfra.com/apis/image-generation)
 
 利用できるモデルの ID と参考料金は [クラウドモデルの比較メモ](docs/cloud-models.md) にまとめています。
 

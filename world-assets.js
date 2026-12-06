@@ -44,7 +44,8 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
   const saveImage = db.prepare(`
     UPDATE world_assets
     SET image = ?, mime = ?, record = json_remove(
-      json_set(record, '$.imageVersion', coalesce(json_extract(record, '$.imageVersion'), 0) + 1), '$.imageError'
+      json_set(record, '$.imageVersion', coalesce(json_extract(record, '$.imageVersion'), 0) + 1,
+        '$.portraitGeneration', json(?)), '$.imageError'
     )
     WHERE id = ?
   `);
@@ -55,7 +56,7 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
   const imageJobs = new Map();
 
   function asset(row) {
-    const { imagePrompt, appearance, imageVersion, ...record } = JSON.parse(row.record);
+    const { imagePrompt, appearance, imageVersion, portraitGeneration, ...record } = JSON.parse(row.record);
     const portrait = row.id.startsWith('n');
     const imageStatus = imageJobs.has(row.id) ? 'pending' : record.imageError ? 'failed' : undefined;
     return { id: row.id, ...record, generated: true,
@@ -91,7 +92,7 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
     try {
       original = await generator.generate(options);
       if (!isPortrait) {
-        saveImage.run(original.bytes, original.mime, row.id);
+        saveImage.run(original.bytes, original.mime, 'null', row.id);
         return;
       }
       let image;
@@ -103,7 +104,7 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
         original = await generator.generate(portraitOptions(record, true, true));
         image = await normalizePortrait(original.bytes);
       }
-      saveImage.run(image, 'image/png', row.id);
+      saveImage.run(image, 'image/png', JSON.stringify(original.generation ?? null), row.id);
     } catch (error) {
       const known = error instanceof ImageError;
       const code = known ? error.code : 'IMAGE_STORAGE';
@@ -157,6 +158,12 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
       queueImage(row, true);
       return asset(row);
     },
+    portraitDetails(id) {
+      const row = id.startsWith('n') && get.get(id);
+      if (!row) return undefined;
+      const record = JSON.parse(row.record);
+      return { generation: record.portraitGeneration ?? null, appearance: storedAppearance(record) };
+    },
     list: kind => list.all(kind).map(asset),
     imageFor: id => imageFor.get(id),
   };
@@ -191,9 +198,13 @@ function backgroundPrompt({ name, backgroundDetail }) {
   };
 }
 
-function portraitOptions(record, webui, retry = false) {
+function storedAppearance(record) {
   const oldAppearance = record.imagePrompt?.match(/gothic fantasy visual novel\. ([\s\S]*?) Visible from head to shoes,/u)?.[1];
-  const appearance = record.appearance || oldAppearance || record.profile?.background || '';
+  return record.appearance || oldAppearance || '';
+}
+
+function portraitOptions(record, webui, retry = false) {
+  const appearance = storedAppearance(record) || record.profile?.background || '';
   if (webui) {
     const framing = retry ? '(full body:1.45), (zoomed out:1.3), wide shot' : '(full body:1.35), wide shot';
     const backdrop = retry ? '(light blue background:1.35)' : '(white background:1.35)';

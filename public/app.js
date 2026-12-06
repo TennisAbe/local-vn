@@ -22,6 +22,7 @@ let busy = false;
 let listScroll = 0;
 let navigation = 0;
 let profileRequest = 0;
+let portraitDetailsKey;
 let modelProviders = [];
 let worldVersion = 0;
 let imagePoll;
@@ -706,6 +707,43 @@ modelsForm.addEventListener('submit', async event => {
   }
 });
 
+async function refreshPortraitDetails() {
+  const panel = select('portrait-details');
+  const id = characterPicker.value;
+  const character = cast[id];
+  panel.hidden = !character?.generated;
+  if (panel.hidden || !panel.open) return;
+  const key = id + '|' + (character.portrait ?? '');
+  if (key === portraitDetailsKey) return;
+  portraitDetailsKey = key;
+  const status = select('portrait-details-status');
+  const content = select('portrait-details-content');
+  status.textContent = '生成情報を読み込み中…';
+  content.replaceChildren();
+  try {
+    const { appearance, generation } = await request('/api/characters/' + encodeURIComponent(id) + '/portrait-details');
+    if (portraitDetailsKey !== key) return;
+    const rows = [];
+    if (generation) {
+      const { prompt, negativePrompt, settings, seed } = generation;
+      rows.push(['WebUIに送った正のプロンプト', prompt]);
+      if (negativePrompt) rows.push(['WebUIに送ったネガティブプロンプト', negativePrompt]);
+      rows.push(['生成サイズとステップ数', `${settings.width} × ${settings.height} / ${settings.steps}ステップ`]);
+      rows.push(['Hires. fix', settings.enable_hr
+        ? `${settings.hr_scale}倍 / ${settings.hr_upscaler} / 追加${settings.hr_second_pass_steps}ステップ / Denoising strength ${settings.denoising_strength}`
+        : 'OFF']);
+      if (seed !== undefined) rows.push(['Seed', String(seed)]);
+    } else if (appearance) rows.push(['保存済みの外見設定', appearance]);
+    content.replaceChildren(...rows.flatMap(([label, value]) => [element('dt', label), element('dd', value)]));
+    status.textContent = generation ? '' : '送信プロンプトは更新後にWebUIで生成した立ち絵から表示されます。';
+  } catch (error) {
+    if (portraitDetailsKey === key) {
+      portraitDetailsKey = undefined;
+      status.textContent = error.message;
+    }
+  }
+}
+
 function renderProfilePortrait() {
   const character = cast[characterPicker.value];
   const pending = character?.imageStatus === 'pending' && !character?.expressions?.neutral;
@@ -717,6 +755,7 @@ function renderProfilePortrait() {
   const error = select('profile-image-error');
   error.hidden = character?.imageStatus !== 'failed';
   error.textContent = error.hidden ? '' : `［${character.imageError.code}］${character.imageError.message}`;
+  refreshPortraitDetails();
 }
 
 async function loadCharacter() {
@@ -728,6 +767,8 @@ async function loadCharacter() {
   const examples = select('dialogue-examples');
   examples.hidden = true;
   examples.open = false;
+  select('portrait-details').open = false;
+  portraitDetailsKey = undefined;
   fields.disabled = submit.disabled = true;
   renderProfilePortrait();
   characterImages.setCharacter(id, cast[id], expressionLabels);
@@ -806,6 +847,7 @@ select('characters-button').addEventListener('click', () => {
   loadCharacter();
 });
 characterPicker.addEventListener('change', loadCharacter);
+select('portrait-details').addEventListener('toggle', refreshPortraitDetails);
 select('regenerate-portrait').addEventListener('click', async () => {
   const id = characterPicker.value;
   select('regenerate-portrait').disabled = true;

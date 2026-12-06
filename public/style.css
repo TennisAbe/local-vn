@@ -202,6 +202,7 @@ dialog::backdrop { background: #080c10bb; }
 .dialogue-examples dl { margin: 10px 0 0; }
 .dialogue-examples dt { margin-top: 10px; color: var(--muted); font-size: 13px; }
 .dialogue-examples dd { margin: 3px 0 0; line-height: 1.55; }
+#portrait-details dd { white-space: pre-wrap; overflow-wrap: anywhere; }
 .companion-field { grid-column: 1 / -1; }
 .dialog-error { color: #ffbcaa; margin: 9px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }

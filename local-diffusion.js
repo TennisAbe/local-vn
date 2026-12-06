@@ -48,6 +48,15 @@ function hiresOptions(env, width, height) {
   };
 }
 
+function responseSeed(info) {
+  try {
+    const { seed } = typeof info === 'string' ? JSON.parse(info) ?? {} : info ?? {};
+    if (Number.isSafeInteger(seed) && seed >= 0) return seed;
+  } catch {
+    // Some WebUI builds return the image without structured generation info.
+  }
+}
+
 export function createImageGenerator(env, root) {
   const provider = env.IMAGE_PROVIDER?.trim().toLowerCase() || 'webui';
   if (provider === 'deepinfra') {
@@ -70,16 +79,22 @@ export function createImageGenerator(env, root) {
     const hires = hiresOptions(env, width, height);
     return { provider, label: 'Stable Diffusion WebUI', generate: async ({ prompt, negativePrompt }) => {
       const signal = AbortSignal.timeout(300000);
+      const sentPrompt = lora ? [prompt, lora].filter(Boolean).join(', ') : prompt;
+      const settings = { width, height, steps, ...hires };
       const response = await localResponse(base, '/sdapi/v1/txt2img', {
         signal, method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(auth && { Authorization: 'Basic ' + Buffer.from(auth).toString('base64') }) },
         body: JSON.stringify({
-          prompt: lora ? [prompt, lora].filter(Boolean).join(', ') : prompt,
-          negative_prompt: negativePrompt, width, height, steps, seed: -1,
-          batch_size: 1, n_iter: 1, send_images: true, save_images: false, ...hires,
+          prompt: sentPrompt, negative_prompt: negativePrompt, ...settings, seed: -1,
+          batch_size: 1, n_iter: 1, send_images: true, save_images: false,
         }),
       }, 'txt2img');
-      return decodeImage((await readImageJson(response, signal))?.images?.[0]);
+      const result = await readImageJson(response, signal);
+      const seed = responseSeed(result?.info);
+      return {
+        ...decodeImage(result?.images?.[0]),
+        generation: { prompt: sentPrompt, negativePrompt, settings, ...(seed !== undefined && { seed }) },
+      };
     } };
   }
   if (provider === 'comfyui') {

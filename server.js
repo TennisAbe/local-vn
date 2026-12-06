@@ -338,6 +338,12 @@ const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/api/settings/models') return await modelsSettings(req, res);
     if (req.method === 'GET' && path === '/api/world') return json(res, 200, worldCatalogue());
+    const portraitDetails = path.match(/^\/api\/characters\/(n[a-f0-9]{24})\/portrait-details$/u);
+    if (req.method === 'GET' && portraitDetails) {
+      const info = assets.portraitDetails(portraitDetails[1]);
+      if (!info) throw new RequestError(404, '生成キャラクターが見つかりません。');
+      return json(res, 200, info);
+    }
     const portraitPath = path.match(/^\/api\/characters\/(n[a-f0-9]{24})\/portrait$/u);
     if (req.method === 'POST' && portraitPath) {
       if (!imageGenerator.generate) throw new RequestError(503, imageGenerator.setup);

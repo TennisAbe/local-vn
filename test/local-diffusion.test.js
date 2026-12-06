@@ -45,10 +45,16 @@ test('WebUIに毎回同じLoRAタグを送り、Hires. fixの二段目を指定�
     SD_WEBUI_HIRES_FIX: 'true', SD_WEBUI_HR_SCALE: '1.75', SD_WEBUI_HR_UPSCALER: 'Lanczos',
     SD_WEBUI_HR_SECOND_PASS_STEPS: '16', SD_WEBUI_HR_DENOISING_STRENGTH: '0.4',
   });
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ images: [png] }));
-  await generator.generate({ prompt: 'standing character', negativePrompt: 'cropped feet' });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    images: [png], info: JSON.stringify({ seed: 123456 }),
+  }));
+  const portrait = await generator.generate({ prompt: 'standing character', negativePrompt: 'cropped feet' });
   await generator.generate({ prompt: 'empty hallway' });
   assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(portrait.generation.seed, 123456);
+  assert.equal(portrait.generation.prompt, JSON.parse(fetch.mock.calls[0].arguments[1].body).prompt);
+  assert.equal(portrait.generation.negativePrompt, 'cropped feet');
+  assert.equal(portrait.generation.settings.hr_scale, 1.75);
   for (const [index, call] of fetch.mock.calls.entries()) {
     const [url, { body }] = call.arguments;
     assert.equal(url, 'http://127.0.0.1:7860/sdapi/v1/txt2img');
