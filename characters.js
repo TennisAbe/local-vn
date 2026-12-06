@@ -5,16 +5,24 @@ export const PROTAGONIST = 'protagonist';
 export const DEFAULT_COMPANION = 'shuka';
 
 const namedEntrance = /^(?:そこに|そこへ|それから|そして|すると|その時|突然)*(?:[、,]\s*)?(?<name>(?:謎の|見知らぬ|知らない|怪しい|一人の|旅の)?[\p{Script=Katakana}\p{Script=Han}A-Za-z\p{N}・ー]{2,25})(?:が|は)\s*(?:[^\p{P}\n]{1,20}(?:から|に|へ|を開けて))?(?:現れ(?:た|る)|姿を(?:現した|見せた)|登場(?:した|する)|入って(?:きた|来た|くる)|入室した|やって(?:きた|来た|くる)|来た)(?=$|[、,\s]|ので|けれど)/u;
+const entranceCommand = /^(?<name>[\p{L}\p{N}・ー]{1,30}?)(?:[ \t]*(?:が|は))?[ \t]*登場[。!]*$/u;
+
+function readEntrance(text) {
+  const line = text.normalize('NFKC').trim();
+  const command = line.match(entranceCommand)?.groups.name;
+  if (command) return { name: command, requiresReply: true };
+  const name = line.match(/^新キャラ:\s*([\p{L}\p{N}・ー]{1,30})$/u)?.[1] ?? line.match(namedEntrance)?.groups.name;
+  if (name) return { name };
+}
 
 export function entranceName(text) {
-  const line = text.normalize('NFKC').trim();
-  return line.match(/^新キャラ:\s*([\p{L}\p{N}・ー]{1,30})$/u)?.[1] ?? line.match(namedEntrance)?.groups.name;
+  return readEntrance(text)?.name;
 }
 
 export function* entranceNames(narration) {
   for (const match of narration.normalize('NFKC').replace(/「[^」]*」|『[^』]*』/gu, '□').matchAll(/[^。.!?\n]+/gu)) {
-    const name = entranceName(match[0]);
-    if (name) yield { name, index: match.index };
+    const entrance = readEntrance(match[0]);
+    if (entrance) yield { ...entrance, index: match.index };
   }
 }
 
@@ -143,15 +151,15 @@ export function* characterCues(scene, input, roster = cast, { allowSpeaking = tr
       ...Array.from(narration.matchAll(departure), match => ({ id, action: 'leave', index: match.index })),
     ]);
     if (allowSpeaking) {
-      for (const { name, index } of entranceNames(narration)) {
+      for (const { name, index, requiresReply } of entranceNames(narration)) {
         const actor = names.find(person => person.name === name);
-        if (actor && !cues.some(cue => cue.id === actor.id && cue.action === 'enter')) {
-          cues.push({ id: actor.id, action: 'enter', index });
+        if (actor && (requiresReply || !cues.some(cue => cue.id === actor.id && cue.action === 'enter'))) {
+          cues.push({ id: actor.id, action: 'enter', index, requiresReply });
         }
       }
     }
     cues.sort((left, right) => left.index - right.index);
-    for (const { id, action } of cues) yield { id, action };
+    for (const { id, action, requiresReply } of cues) yield { id, action, ...(requiresReply && { requiresReply }) };
   }
 }
 

@@ -104,7 +104,7 @@ export function prepareScene(scene, input, roster, protagonist) {
       // A plain completed movement also works as an action without asterisks.
       if (part.kind === 'speech') { part.kind = 'narration'; delete part.speaker; }
     }
-    for (const { id, action } of characterCues(next, [part], roster)) {
+    for (const { id, action, requiresReply } of characterCues(next, [part], roster)) {
       if (action === 'leave') {
         next.participants = next.participants.filter(person => person !== id);
         departed.add(id);
@@ -114,7 +114,7 @@ export function prepareScene(scene, input, roster, protagonist) {
         if (!next.participants.includes(id)) next.participants.push(id);
         next.companion = id;
         departed.delete(id);
-        if (action === 'address' || action === 'speak') addressed.add(id);
+        if (action === 'address' || action === 'speak' || requiresReply) addressed.add(id);
       }
     }
   }

@@ -29,6 +29,49 @@ test('未登録の人物の登場と未登録の場所への移動を、名前�
   assert.equal(prepareScene(opening, parseInput('*場面転換：風が渡る庭*'), roster, 'ミカド').scene.place, '風が渡る庭');
 });
 
+test('短い登場指示からキャラを登録し、本人が答えるまで再試行する', async t => {
+  const roster = { ...cast };
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const world = createWorldAssets(db, {});
+  let scene = opening;
+  for (const [raw, name] of [
+    ['新人メイド登場', '新人メイド'],
+    ['*新人お手伝い登場*', '新人お手伝い'],
+  ]) {
+    const input = parseInput(raw);
+    assert.equal(input[0].kind, 'narration');
+    assert.deepEqual(newCharacterNames(input, roster, 'ミカド'), [name]);
+    const character = await world.ensure('character', name);
+    roster[character.id] = character;
+    const prepared = prepareScene(scene, input, roster, 'ミカド');
+    scene = prepared.scene;
+    assert.equal(scene.companion, character.id);
+    assert.ok(scene.participants.includes('shuka'));
+    assert.deepEqual(prepared.addressed, [character.id]);
+    assert.deepEqual(prepareScene(scene, parseInput(name + '登場。'), roster, 'ミカド').addressed, [character.id]);
+  }
+  assert.equal(parseInput('新人メイドは登場する？')[0].kind, 'speech');
+  assert.deepEqual(newCharacterNames(parseInput('新人メイドは登場する？'), roster, 'ミカド'), []);
+
+  const person = scene.companion;
+  const input = parseInput('新人お手伝い登場');
+  let calls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    const speech = { kind: 'speech', speaker: 'shuka', text: 'こちらへ案内しよう、若様。' };
+    const blocks = ++calls === 1 ? [speech] : [
+      { kind: 'speech', speaker: person, text: '本日からお手伝いに参りました。' },
+      speech,
+    ];
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ blocks }) } }] });
+  });
+  const result = await generateReply({ scene, protagonist: 'ミカド' }, [], input, {
+    cast: roster, apiKey: 'test-only', model: 'Qwen/Qwen3-235B-A22B-Instruct-2507', addressed: [person],
+  });
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(result.blocks.find(block => block.kind === 'speech').speaker, person);
+});
+
 test('同時に同じ場所を生成しても一度だけ課金 API を呼び、保存した画像を再利用する', async t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
