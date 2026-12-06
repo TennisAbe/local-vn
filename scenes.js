@@ -1,4 +1,4 @@
-import { cast, characterCues, characterProfile, companionFor, PROTAGONIST } from './characters.js';
+import { cast, characterCues, characterProfile, companionFor, entranceName, PROTAGONIST } from './characters.js';
 
 const rooms = [
   [PROTAGONIST, 'ミカド', 'mikado'],
@@ -70,6 +70,7 @@ const sceneCut = new RegExp(`^場面転換[:、]?(${placeNames})$`, 'u');
 const newMovement = new RegExp(`^([^、,:]{1,40}?)${travel}`, 'u');
 const newSceneCut = /^場面転換[:,、]([^、,:]{1,40})$/u;
 const relativePlace = /^(?:どこ(?:か)?|そこ(?:ら)?|ここ(?:ら)?|こちら|そちら|あちら|あっち|こっち|外|中|部屋|先|奥|手前|上|下|向こう|近く|実家|いつもの場所|別の場所)$/u;
+const beforeTravel = /^(?:(?:[^、,]{1,36}?(?:を|で|と)[^、,]{0,24}?(?:楽しんで|終えて|済ませて|食べて|飲んで|歩いて|休んで|見て|して)|(?:デート|食事|談笑|散歩|買い物|合流)して)(?:から)?(?:、|,)?(?:そのまま|それから|そして)?(?:、|,)?)+/u;
 const localRoles = [
   [/服屋|衣料品店|洋服店|仕立て屋|ブティック|アパレル|服飾店/u, '店員', '売り場から歩み寄ってきた。', '用途や好みを聞き、具体的な服を一つ勧める。'],
   [/学校|学園|学院|教室|キャンパス|大学|校舎/u, '生徒', 'こちらに気づき、声をかけてきた。', '授業や校内の話題など、そこにいる生徒らしく会話を始める。'],
@@ -95,20 +96,23 @@ function movementIn(text, roster, protagonist, allowNew) {
       const together = normalizePlace(name) + 'と';
       if (action.startsWith(together)) { action = action.slice(together.length).replace(/^一緒に/u, ''); break; }
     }
-    const match = action.match(sceneCut) ?? action.match(movement);
+    const namedCut = action.match(sceneCut) ?? (allowNew ? action.match(newSceneCut) : null);
+    if (namedCut) {
+      destination = locationFor(namedCut[1])?.name ?? namedCut[1];
+      continue;
+    }
+    const npcMoves = Object.values(roster).some(actor => actor.name !== protagonist
+      && new RegExp(`^${RegExp.escape(normalizePlace(actor.name))}[がはも]`, 'u').test(action));
+    if (npcMoves || entranceName(action)) continue;
+    // A prior activity in the same sentence does not form part of the destination.
+    action = action.replace(beforeTravel, '');
+    if (!allowNew && /[、,]/u.test(action)) continue;
+    const match = action.match(movement);
     if (match) {
       destination = locationFor(match[1]).name;
-    } else if (allowNew) {
-      const cut = action.match(newSceneCut);
-      const name = cut?.[1] ?? action.match(newMovement)?.[1];
-      const npcMoves = Object.values(roster).some(actor => actor.name !== protagonist
-        && new RegExp(`^${RegExp.escape(normalizePlace(actor.name))}[がはも]`, 'u').test(action));
-      if (name && (cut || (!npcMoves && !relativePlace.test(name)))) {
-        destination = name;
-      }
     } else {
       const name = action.match(newMovement)?.[1];
-      if (name && localRole(name) && !/[がはもに、,]/u.test(name)) destination = name;
+      if (name && !relativePlace.test(name) && (allowNew || (localRole(name) && !/[がはもに、,]/u.test(name)))) destination = name;
     }
   }
   return destination;
@@ -119,7 +123,7 @@ export function prepareScene(scene, input, roster, protagonist) {
   const addressed = new Set();
   const departed = new Set();
   for (const part of input) {
-    const completedAction = !/[、,。.!！？?\n]/u.test(part.text.trim().replace(/[。！!]+$/u, ''));
+    const completedAction = !/[。.!！？?\n]/u.test(part.text.trim().replace(/[。！!]+$/u, ''));
     const destination = part.kind === 'narration' || completedAction
       ? movementIn(part.text, roster, protagonist, part.kind === 'narration') : undefined;
     if (destination) {

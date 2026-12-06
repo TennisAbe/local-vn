@@ -161,11 +161,12 @@ export async function generateReply(session, turns, input, config) {
     '現在発言できる話者の ID: ' + actorList,
     ...(speaker ? ['主な会話相手は「' + roster[speaker].name + '」です。その場にいる他の人物も、自然なら会話に加わってください。毎回全員に発言させる必要はありません。', ...profiles]
       : ['いま場面に会話相手はいません。']),
-    ...(addressed.length ? [`今回${addressed.map(id => `「${roster[id].name}」`).join('、')}が直接呼ばれました、または発言する人物として指定されました。指定された全員の台詞をそれぞれの話者 ID で必ず含め、他の人物に代わりに答えさせないでください。`] : []),
+    ...(addressed.length ? [`今回${addressed.map(id => `「${roster[id].name}」`).join('、')}が直接呼ばれました、または登場・発言する人物として指定されました。指定された全員の台詞をそれぞれの話者 ID で必ず含めてください。登場した人物には来た目的や直前の出来事に沿う台詞を返させます。`] : []),
     ...(plannedArrival ? [`次の登場描写をアプリが先に表示します。「${plannedArrival.text}」 ${plannedArrival.reason} この人物本人の台詞で会話を始めてください。登場描写は繰り返さないでください。`] : []),
     ...(visitors.length ? ['場所・役割・直前の話題に合い、進行中のやり取りを無理に遮らず自然に合流できるときだけ、次の候補から一人を加えても構いません。過去の話として名前が出ただけなら登場の理由にしません。候補が入る場合は JSON に entrance を追加し、speaker に候補の話者 ID、text に本人の名前を含む短い登場の描写を書きます。登場しない場合は entrance を省略してください。候補以外を増やさないでください。候補: ' + JSON.stringify(visitors.map(id => ({ id, name: roster[id].name, profile: characterPrompt(roster[id]).slice(0, 540) })))]
       : ['今回は新しい人物を登場させないでください。']),
     'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
+    '台詞ごとに、実際に話している人物の ID を speaker に入れてください。登場した人物が用件を告げ、その場にいた人物が答えるときは、それぞれ別の話者 ID の台詞に分けます。',
     ...(protagonistContext ? ['主人公のプロフィール:\n' + protagonistContext] : []),
     ...(mikadoExamples.length ? ['ミカドの口調例（文面を転載せず、今回の文脈に合わせる）: ' + JSON.stringify(mikadoExamples)] : []),
     ...storyStyle(roster, [...participants, ...visitors], protagonist, intimate),

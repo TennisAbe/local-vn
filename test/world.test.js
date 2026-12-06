@@ -118,6 +118,46 @@ test('場所に合う役割と登録キャラのトリガーを使い、店員�
   assert.deepEqual(sceneVisitors(quiet, earlier, parseInput('植物を眺める'), roster), ['wise']);
 });
 
+test('前の行動を施設名に入れず、目的を持って来たキャラ本人の返答を要求する', async t => {
+  const roster = { ...cast, yami: { name: 'ヤミ' }, ayame: { name: 'アヤメ' } };
+  const starting = { ...opening, participants: ['yami'], companion: 'yami' };
+  for (const [raw, place] of [
+    ['デートを楽しんでラブホテルに来た', 'ラブホテル'],
+    ['食事を済ませて、星夜のホテルに着いた', '星夜のホテル'],
+    ['*ヤミとデートしてから木立の中で光る宿屋に来た*', '木立の中で光る宿屋'],
+  ]) {
+    const input = parseInput(raw);
+    const { scene, departed } = prepareScene(starting, input, roster, 'ミカド');
+    assert.equal(scene.place, place);
+    assert.equal(input[0].kind, 'narration');
+    assert.equal(plannedSceneArrival(scene, [], input, roster, departed).name, place + 'の受付係');
+  }
+  const hotel = { ...starting, place: 'ラブホテル' };
+  assert.equal(prepareScene(hotel, parseInput('アヤメが邪魔しに来るかも？'), roster, 'ミカド').scene.companion, 'yami');
+  assert.deepEqual(newCharacterNames(parseInput('旅人が迎えに来た'), roster, 'ミカド'), ['旅人']);
+
+  const input = parseInput('アヤメが邪魔しに来る');
+  const { scene, addressed } = prepareScene(hotel, input, roster, 'ミカド');
+  assert.equal(input[0].kind, 'narration');
+  assert.equal(scene.place, 'ラブホテル');
+  assert.deepEqual(scene.participants, ['yami', 'ayame']);
+  assert.deepEqual(addressed, ['ayame']);
+  let calls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const system = JSON.parse(body).messages[0].content;
+    assert.match(system, /「アヤメ」が直接呼ばれました/u);
+    const business = { kind: 'speech', speaker: ++calls === 1 ? 'yami' : 'ayame', text: 'ミカド様、急ぎの件でお迎えに来ました。' };
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ blocks: [
+      business, { kind: 'speech', speaker: 'yami', text: 'アヤメ、少しだけ待ってちょうだい。' },
+    ] }) } }] });
+  });
+  const reply = await generateReply({ scene, protagonist: 'ミカド' }, [], input, {
+    cast: roster, addressed, apiKey: 'test-only', model: 'deepseek-ai/DeepSeek-V4-Pro',
+  });
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(reply.blocks.filter(block => block.kind === 'speech').map(block => block.speaker), ['ayame', 'yami']);
+});
+
 test('同時に同じ場所を生成しても一度だけ課金 API を呼び、保存した画像を再利用する', async t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());

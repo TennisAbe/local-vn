@@ -11,11 +11,18 @@ const passiveContact = 'に(?:絡まれ|声を(?:かけ|掛け)られ|話しか�
 const spokenContact = '(?:声を(?:かけ|掛け)|話しかけ|呼び止め)(?:た|る|て(?:きた|来た|くる|来る))';
 const activeContact = `[がは](?:ミカドに|主人公に|こちらに|俺に|僕に|私に)?(?:${spokenContact}|近づい(?:た|てきた|て来た)|近づいて(?:くる|来る))`;
 const encounter = new RegExp(`${contactActor}(?<name>[\\p{L}\\p{N}・ー]{1,30}?)(?:${passiveContact}|${activeContact})(?=$|\\s|ので|けれど)`, 'u');
+const arrivalPurpose = '(?:(?:邪魔|妨害|乱入|合流|相談|挨拶|報告)し|会い|逢い|迎え|呼び|誘い|探し|訪ね|助け|止め|話し|聞き|見|伝え|知らせ|連れ戻し)';
+const purposefulEntrance = new RegExp(
+  `${contactActor}(?<name>[\\p{L}\\p{N}・ー]{1,30}?)[がはも]\\s*(?:[^\\p{P}\\n]{1,24}?(?:を|と|へ|に))?${arrivalPurpose}に(?:来た|来る|きた|くる|やって(?:きた|くる|来た|来る))(?=$|\\s|ので|けれど)`, 'u',
+);
 
 function readEntrance(text) {
   const line = text.normalize('NFKC').trim();
   const direct = line.match(entranceCommand)?.groups.name;
-  const command = direct ?? line.split(/[、,]/u).map(clause => clause.trim().match(encounter)?.groups.name).find(Boolean);
+  const command = direct ?? line.split(/[、,]/u).map(clause => {
+    const part = clause.trim();
+    return (part.match(encounter) ?? part.match(purposefulEntrance))?.groups.name;
+  }).find(Boolean);
   if (command) return { name: command, requiresReply: true };
   const name = line.match(/^新キャラ:\s*([\p{L}\p{N}・ー]{1,30})$/u)?.[1] ?? line.match(namedEntrance)?.groups.name;
   if (name) return { name };
