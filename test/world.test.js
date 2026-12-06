@@ -32,7 +32,7 @@ test('同時に同じ場所を生成しても一度だけ課金 API を呼び、
     const { prompt, ...settings } = JSON.parse(request.body);
     assert.match(prompt, /星降る庭/u);
     assert.deepEqual(settings, {
-      model: 'black-forest-labs/FLUX-1-schnell',
+      model: 'black-forest-labs/FLUX-1.1-pro',
       size: '1024x1024', n: 1, response_format: 'b64_json',
     });
     return Response.json({ data: [{ b64_json: png }] });

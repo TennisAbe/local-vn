@@ -12,7 +12,7 @@ export async function requestImage({ apiKey, prompt }) {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90000),
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'black-forest-labs/FLUX-1-schnell',
+      model: 'black-forest-labs/FLUX-1.1-pro',
       prompt,
       size: '1024x1024',
       n: 1,
