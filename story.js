@@ -6,7 +6,7 @@ import { selectIntimateDialogue } from './intimate-dialogue.js';
 import { ReplyFormatError, replyBlockLimit, resolveSpeaker, validateBlocks } from './reply-blocks.js';
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
 import { recallStory, recentTurnCount } from './story-memory.js';
-import { isIntimateScene, storyStyle } from './story-style.js';
+import { commonStoryStyle, isIntimateScene, storyStyle } from './story-style.js';
 
 export { validateBlocks } from './reply-blocks.js';
 
@@ -137,19 +137,39 @@ export async function generateReply(session, turns, input, config) {
   const actorList = participants.map(id => `${id}（${roster[id].name}）`).join('、') || 'なし';
   const entranceRule = visitors.length ? `新しい話者を加える場合のみ、${visitors.join('、')} のいずれかの ID で entrance を付けてください。` : 'entrance は省略してください。';
   const references = new Map();
-  const profiles = participants.map(id => {
+  const profiles = [...participants].sort().map(id => {
     const character = roster[id];
     const examples = selectDialogueExamples(id, character, config.sourceCast?.[id], protagonist, input, { intimate })
       .slice(0, id === speaker ? 3 : 1);
     references.set(id, new Set(examples.map(({ text }) => normalizeText(text))));
-    return [`「${character.name}」の話者 ID は ${id}。\n` + characterPrompt(character),
-      ...(examples.length ? ['口調と反応の参考例（台詞と出来事を流用しない） ' + JSON.stringify(examples)] : [])].join('\n');
+    return {
+      profile: `「${character.name}」の話者 ID は ${id}。\n` + characterPrompt(character),
+      ...(examples.length && {
+        reference: `「${character.name}」の口調と反応の参考例（台詞と出来事を流用しない） ` + JSON.stringify(examples),
+      }),
+    };
   });
+  // Keep shared instructions and profiles first so requests with the same cast share a cacheable prefix.
   const instructions = [
     '日本語のビジュアルノベル NOCTALITH の進行役です。',
+    'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
+    'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
+    '台詞ごとに、実際に話している人物の ID を speaker に入れてください。登場した人物が用件を告げ、その場にいた人物が答えるときは、それぞれ別の話者 ID の台詞に分けます。',
+    '入力の地の文は、プレイヤーが場面に置いた人物の行動や出来事です。完了した出来事は、過去の返答と違っていても、今回起きた事実として受け取ってください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
+    '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
+    '過去の会話を転載しないでください。入力にない主人公の行動や内心を地の文で決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
+    '台詞には、声に出して自然な口語を使ってください。直前の言葉への一言が先です。キャラや場面に合うところで、即答、聞き返し、ツッコミ、言い直しを使い、本音が漏れるタイミングでも人物らしさを出してください。驚きや勢いは「！」、聞き返しや戸惑いは「？」など、声が変わるところに使い、静かに返す人物の間や短さも大切にしてください。',
+    '誰が誰に何を頼み、何を望むかが伝わるようにしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。一回の返信は日本語で全体約700〜1100字、6〜10ブロックを目安にします。相手の言葉を受けて質問や提案を返し、応答によって表情や態度が変わる過程まで描いてください。同じ内容を言い直して長さを稼がず、短いやり取りで自然に区切れる場合は短く終えてください。',
+    '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。JSON の blocks に台詞（kind=speech）と三人称の地の文（kind=narration）を入れます。各ブロックには kind と text、台詞には話者の ID を speaker に必ず指定してください。',
+    '台詞には、話者のその瞬間の気持ちが変わるところで expression を付けてください。' + JSON.stringify(expressions)
+      + '。地の文で特定の人物の表情が変わる場合は、その人物の ID を speaker に指定し expression を付けます。表情が変わらなければ省略できます。',
+    '最終回答は JSON オブジェクト1個だけです。サンプルをそのまま書かず、今回の内容を記入してください。',
+    ...commonStoryStyle,
+    ...(protagonistContext ? ['主人公のプロフィール:\n' + protagonistContext] : []),
+    ...profiles.map(({ profile }) => profile),
+    '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene }),
     ...(!turns.length && session.intro?.[0]?.place ? ['プロローグ（すでに起きた出来事。前日の描写を繰り返さない）:\n'
       + session.intro.map(block => block.name ? `${block.name}「${block.text}」` : block.text).join('\n')] : []),
-    '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene }),
     ...(session.memoryNote ? ['この物語についてプレイヤーが記録した設定・出来事（物語の資料）: ' + JSON.stringify(session.memoryNote)] : []),
     ...(recalled.length ? [
       '同じ物語の確定済み履歴からの抜粋です。以前の場所で起きたこと、約束、持ち物などを必要に応じて参照します。発言された提案・予想・噂は発言として扱い、起きた出来事と混同しないでください。矛盾した場合は新しい出来事と今回の入力を優先してください。過去に同席していたことだけで、その人物が今もいるとは判断しません。以前の台詞や出来事は再演しないでください。',
@@ -157,38 +177,27 @@ export async function generateReply(session, turns, input, config) {
     ] : []),
     ...((session.awaitingReply || (turns.at(-1)?.scene?.place && turns.at(-1).scene.place !== scene.place))
       ? [`場面は「${scene.place}」へ移動済みです。過去の会話は経緯として参照し、前の場所やその場にいない人物に戻さないでください。`] : []),
-    'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
     '現在発言できる話者の ID: ' + actorList,
-    ...(speaker ? ['主な会話相手は「' + roster[speaker].name + '」です。その場にいる他の人物も、自然なら会話に加わってください。毎回全員に発言させる必要はありません。', ...profiles]
+    ...(speaker ? ['主な会話相手は「' + roster[speaker].name + '」です。その場にいる他の人物も、自然なら会話に加わってください。毎回全員に発言させる必要はありません。']
       : ['いま場面に会話相手はいません。']),
+    ...profiles.map(({ reference }) => reference).filter(Boolean),
     ...(addressed.length ? [`今回${addressed.map(id => `「${roster[id].name}」`).join('、')}が直接呼ばれました、または登場・発言する人物として指定されました。指定された全員の台詞をそれぞれの話者 ID で必ず含めてください。登場した人物には来た目的や直前の出来事に沿う台詞を返させます。`] : []),
     ...(plannedArrival ? [`次の登場描写をアプリが先に表示します。「${plannedArrival.text}」 ${plannedArrival.reason} この人物本人の台詞で会話を始めてください。登場描写は繰り返さないでください。`] : []),
     ...(visitors.length ? ['場所・役割・直前の話題に合い、進行中のやり取りを無理に遮らず自然に合流できるときだけ、次の候補から一人を加えても構いません。過去の話として名前が出ただけなら登場の理由にしません。候補が入る場合は JSON に entrance を追加し、speaker に候補の話者 ID、text に本人の名前を含む短い登場の描写を書きます。登場しない場合は entrance を省略してください。候補以外を増やさないでください。候補: ' + JSON.stringify(visitors.map(id => ({ id, name: roster[id].name, profile: characterPrompt(roster[id]).slice(0, 540) })))]
       : ['今回は新しい人物を登場させないでください。']),
-    'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
-    '台詞ごとに、実際に話している人物の ID を speaker に入れてください。登場した人物が用件を告げ、その場にいた人物が答えるときは、それぞれ別の話者 ID の台詞に分けます。',
-    ...(protagonistContext ? ['主人公のプロフィール:\n' + protagonistContext] : []),
     ...(mikadoExamples.length ? ['ミカドの口調例（文面を転載せず、今回の文脈に合わせる）: ' + JSON.stringify(mikadoExamples)] : []),
     ...storyStyle(roster, [...participants, ...visitors], protagonist, intimate),
     ...(intimateExamples.length ? [
       '次は現在の場面に合う汎用の台詞資料です。驚きから本音に移る間、息を整えながら言葉を続ける調子、本人から次の一手を返す強さを参考にしてください。台詞は同程度の具体性と感情の強さで、各話者の一人称・呼び方・語尾に合わせて新しく書きます。出来事、人物の指示、文面を資料から持ち込まず、今回の場面の進み具合を守ってください。参考台詞: ' + JSON.stringify(intimateExamples),
     ] : []),
-    '入力の地の文は、プレイヤーが場面に置いた人物の行動や出来事です。完了した出来事は、過去の返答と違っていても、今回起きた事実として受け取ってください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
-    '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
-    '過去の会話を転載しないでください。入力にない主人公の行動や内心を地の文で決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
     ...(speakAsMikado ? [
       'playerLines は、最後の user の speech だけを原順序でミカドらしく整えた文字列の配列です。speech ごとに1件。元の意味・相手・質問・提案を守り、足さなくてよい台詞は元のままにしてください。地の文は含めません。',
       'blocks は会話相手の返答から書き、相手が話したあとにミカドの短い自然な受け答えを speaker=protagonist で入れてください。会話が続くときは相手とミカドのやり取りを必要なだけ続け、相手が質問や誘いに答える場合は、その前に質問や誘いの台詞を表示してください。発言の回数は会話の流れに合わせます。ミカドに新しい約束や重要な決断はさせません。会話相手がいなければミカドの自動返答も不要です。playerLines は再掲しません。',
     ] : ['最後の user の言葉を転載しないでください。主人公の台詞は含めません。']),
-    '台詞には、声に出して自然な口語を使ってください。直前の言葉への一言が先です。キャラや場面に合うところで、即答、聞き返し、ツッコミ、言い直しを使い、本音が漏れるタイミングでも人物らしさを出してください。驚きや勢いは「！」、聞き返しや戸惑いは「？」など、声が変わるところに使い、静かに返す人物の間や短さも大切にしてください。',
-    '誰が誰に何を頼み、何を望むかが伝わるようにしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。一回の返信は日本語で全体約700〜1100字、6〜10ブロックを目安にします。相手の言葉を受けて質問や提案を返し、応答によって表情や態度が変わる過程まで描いてください。同じ内容を言い直して長さを稼がず、短いやり取りで自然に区切れる場合は短く終えてください。',
-    '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。JSON の blocks に台詞（kind=speech）と三人称の地の文（kind=narration）を入れます。各ブロックには kind と text、台詞には話者の ID を speaker に必ず指定してください。',
     ...(actions.length ? ['入力された地の文はアプリが先に表示します。blocks には書かれた行動が起きた瞬間の表情や息づかいなど、会話相手の新しい反応とその直後の続きを書いてください。入力文を繰り返したり、成立済みの出来事をもう一度起こそうとしたりしないでください。'] : []),
-    '台詞には、話者のその瞬間の気持ちが変わるところで expression を付けてください。' + JSON.stringify(expressions)
-      + '。地の文で特定の人物の表情が変わる場合は、その人物の ID を speaker に指定し expression を付けます。表情が変わらなければ省略できます。',
     ...(Object.keys(portraitExpressions).length ? ['画像が登録されている表情（話者 ID ごと）。同じ意味なら登録済みの表情を優先し、平常に戻った場面では neutral にします。'
       + JSON.stringify(portraitExpressions)] : []),
-    '最終回答は JSON オブジェクト1個だけです。サンプルをそのまま書かず、今回の内容を記入してください。形式例：' + JSON.stringify(example),
+    '形式例：' + JSON.stringify(example),
   ];
   const latest = { role: 'user', content: JSON.stringify(input) };
   const thinking = config.thinking === true;

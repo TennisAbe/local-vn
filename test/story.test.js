@@ -72,6 +72,36 @@ test('DeepInfra へ JSON モードを送信し、話者を補って使用量と�
   });
 });
 
+test('場面や話者順が変わっても共通の先頭を使い、再試行の指示を後ろに加える', async t => {
+  const prompts = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const { messages } = JSON.parse(body);
+    assert.deepEqual(messages.map(message => message.role), prompts.length ? ['system', 'user', 'assistant', 'user'] : ['system', 'user']);
+    prompts.push(messages[0].content);
+    if (prompts.length === 2) return completion('不完全な返信');
+    const text = prompts.length === 1 ? '若様、その本は窓の横に置いておこう。' : '若様、お茶を頼んでくださるか。';
+    return completion({ blocks: [{ kind: 'speech', speaker: 'shuka', text }] });
+  });
+  const firstScene = { ...opening, participants: ['shuka', 'C000129'] };
+  const secondScene = { ...opening, place: '食堂', companion: 'C000129', participants: ['C000129', 'shuka'] };
+  const config = { ...deepInfraConfig, cast: groupCast };
+  const first = await generateReply({ ...storySession, scene: firstScene, memoryNote: '本を書架へ戻す約束。' },
+    [], parseInput('おはよう'), config);
+  await generateReply({ ...storySession, scene: secondScene, memoryNote: '食堂でお茶を頼む。' },
+    [{ scene: firstScene, input: parseInput('おはよう'), blocks: first.blocks }],
+    parseInput('*椅子に座る*'), config);
+
+  assert.equal(fetch.mock.callCount(), 3);
+  const firstPrefix = prompts[0].split('\n舞台設定: ')[0];
+  const secondPrefix = prompts[1].split('\n舞台設定: ')[0];
+  assert.equal(firstPrefix, secondPrefix);
+  assert.match(firstPrefix, /「ホムラ」の話者 ID は C000129。[\s\S]*「シュカ」の話者 ID は shuka。/u);
+  assert.doesNotMatch(firstPrefix, /口調と反応の参考例|書架へ戻す約束|食堂でお茶/u);
+  assert.match(prompts[1], /食堂でお茶を頼む/u);
+  assert.ok(prompts[2].startsWith(prompts[1] + '\n'));
+  assert.match(prompts[2], /前回の最終回答を読み取れませんでした/u);
+});
+
 const repeatedNarration = { kind: 'narration', text: '薄曇りの空の下、書庫の静寂が更に深くなった。' };
 const repeatedSpeech = { kind: 'speech', speaker: 'shuka', text: '若様、わらわもお腹が空いて参った。' };
 const repeatedTurns = ['そんなことよりご飯食べよう', 'パスタにしよう'].map(raw => ({
