@@ -20,6 +20,8 @@ npm.cmd start
 
 `*窓へ歩く* いつ戻ったんだ？` や `**ホムラが窓を開ける**` のように、左右に同じ数の星印（1個か2個）を付けると、その部分を地の文として扱います。星印の外側は主人公の台詞です。行動は入力した文を表示し、AI はその場面への反応や続きを生成します。閉じていない星印や空の `**` は発言中の文字として扱います。
 
+プレイヤーの入力は1ターン1,000字までです。AIの返答の目安は700〜1,100字、6〜10ブロックです。
+
 確定済みターン、場面、表示中の発言位置は `data/noctalith.sqlite` に保存されます。最新の返信は、候補を確認して「この返信を採用」を選ぶと差し替わります。開発時は `npm run dev` でサーバーを監視できます。テスト用データを分ける場合は `NOCTALITH_DB` で保存先を指定できます。
 
 一覧から **オルタパレスの翌朝** を開くと、新しいプロローグが始まります。プロローグが終わるとミカドの自室で入力できます。進行済みの「夜明けの書庫」はそのまま開けます。ミカドを主人公にしたシナリオでは、入力した台詞を元の意味に沿って整え、会話の流れに合わせてミカドが受け答えします。同じターンでも会話が続けば複数回発言します。モデルの回答にミカドの台詞がなければ、短い返答を同じモデルに追加で依頼します。モデル選択の「ミカドの自動会話」でオン・オフできます。入力原文はセーブに保存されます。
@@ -102,6 +104,8 @@ SD_WEBUI_HIRES_FIX=true
 ```
 
 Hires. fixの初期値は1.5倍、Lanczos、追加14ステップ、Denoising strength 0.35です。それぞれ `SD_WEBUI_HR_SCALE`、`SD_WEBUI_HR_UPSCALER`、`SD_WEBUI_HR_SECOND_PASS_STEPS`、`SD_WEBUI_HR_DENOISING_STRENGTH` で変更できます。`SD_WEBUI_HIRES_FIX=false` で無効になります。
+
+立ち絵を WAI Illustrious のプリセットで生成するには、`.env.local` に `SD_WEBUI_PORTRAIT_PRESET=wai-illustrious` を追加します。WebUI に登録済みの `waiNSFWIllustrious_v140.safetensors` と `illustriousXLV20_v10.safetensors` を使い、その立ち絵のリクエストで Clip skip 1、DPM++ 2M SDE・Karras、20ステップ、CFG 7、736×920を指定します。Hires. fix は Latent で2倍、Denoising strength 0.7、Hires CFG 7です。第2パスのステップ指定は0で、WebUIが第1パスと同じ20ステップを使います。LoRAは `<lora:One_Punch_Man_ILX1_64_V2_SD8:1>` を送ります。手元で名前が違う場合は `SD_WEBUI_PORTRAIT_CHECKPOINT`、`SD_WEBUI_PORTRAIT_VAE`、`SD_WEBUI_PORTRAIT_LORA` で指定できます。
 
 WebUIで立ち絵を生成したあと、「キャラ設定」でキャラを選び「立ち絵の生成プロンプト」を開くと、実際に送った正・ネガティブプロンプト、LoRAタグ、生成設定、WebUIが返したSeedを確認できます。以前に生成した画像は、WebUIの元PNGが残っていれば「PNG Info」で確認できます。
 

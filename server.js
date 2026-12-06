@@ -528,7 +528,7 @@ const server = createServer(async (req, res) => {
     generating.add(id);
     try {
       if (action === 'turns') {
-        field(data.raw, '入力', 2000);
+        field(data.raw, '入力', 1000);
         const turn = await makeTurn(session, turns, data.raw, session.scene);
         const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0, awaitingReply: false });
         pending.delete(id);

@@ -57,6 +57,60 @@ function responseSeed(info) {
   }
 }
 
+function loraSetting(env, key, fallback) {
+  const lora = env[key]?.trim() ?? fallback;
+  if (lora && !/^(?:<lora:[^<>\r\n]+>[ \t]*)+$/u.test(lora)) {
+    throw new Error(`${key} には WebUI が挿入する <lora:名前:強度> のタグを指定してください。`);
+  }
+  return lora;
+}
+
+function webuiPortraitPreset(env) {
+  const preset = env.SD_WEBUI_PORTRAIT_PRESET?.trim();
+  if (!preset) return;
+  if (preset !== 'wai-illustrious') {
+    throw new Error('SD_WEBUI_PORTRAIT_PRESET は wai-illustrious を指定してください。');
+  }
+  return {
+    checkpoint: env.SD_WEBUI_PORTRAIT_CHECKPOINT?.trim() || 'waiNSFWIllustrious_v140.safetensors',
+    vae: env.SD_WEBUI_PORTRAIT_VAE?.trim() || 'illustriousXLV20_v10.safetensors',
+    lora: loraSetting(env, 'SD_WEBUI_PORTRAIT_LORA', '<lora:One_Punch_Man_ILX1_64_V2_SD8:1>'),
+    settings: {
+      width: 736, height: 920, steps: 20, sampler_name: 'DPM++ 2M SDE', scheduler: 'Karras', cfg_scale: 7,
+      enable_hr: true, hr_scale: 2, hr_upscaler: 'Latent', hr_second_pass_steps: 0, denoising_strength: 0.7, hr_cfg: 7,
+    },
+  };
+}
+
+function installedWebuiModel(items, configured, key) {
+  const normalize = value => value.toLowerCase();
+  const filename = value => normalize(value).replace(/\s+\[[a-f\d]+\]$/u, '').split(/[\\/]/u).at(-1);
+  const matches = Array.isArray(items) ? items.filter(item =>
+    [item?.[key], item?.title, item?.model_name, item?.hash, item?.filename].some(
+      value => typeof value === 'string' && filename(value) === filename(configured),
+    )) : [];
+  return matches.find(item => typeof item[key] === 'string' && normalize(item[key]) === normalize(configured))?.[key]
+    ?? (matches.length === 1 ? matches[0][key] : undefined);
+}
+
+async function portraitOverrides(base, preset, signal, headers) {
+  const requests = { signal, headers };
+  const [models, vaes] = await Promise.all([
+    localResponse(base, '/sdapi/v1/sd-models', requests, 'sd-models').then(result => readImageJson(result, signal)),
+    localResponse(base, '/sdapi/v1/sd-vae', requests, 'sd-vae').then(result => readImageJson(result, signal)),
+  ]);
+  const checkpoint = installedWebuiModel(models, preset.checkpoint, 'title');
+  const vae = installedWebuiModel(vaes, preset.vae, 'model_name');
+  if (!checkpoint) throw new ImageError('WEBUI_PORTRAIT_CHECKPOINT', `WebUIでチェックポイント「${preset.checkpoint}」を特定できません。ファイル名を確認してください。`);
+  if (!vae) throw new ImageError('WEBUI_PORTRAIT_VAE', `WebUIでVAE「${preset.vae}」を特定できません。ファイル名を確認してください。`);
+  return {
+    override_settings: {
+      sd_model_checkpoint: checkpoint, sd_vae: vae, CLIP_stop_at_last_layers: 1, sd_vae_overrides_per_model_preferences: true,
+    },
+    override_settings_restore_afterwards: true,
+  };
+}
+
 export function createImageGenerator(env, root) {
   const provider = env.IMAGE_PROVIDER?.trim().toLowerCase() || 'webui';
   if (provider === 'deepinfra') {
@@ -72,18 +126,19 @@ export function createImageGenerator(env, root) {
     const height = integerSetting(env, 'SD_WEBUI_HEIGHT', 1024, 256, 2048, 8);
     const steps = integerSetting(env, 'SD_WEBUI_STEPS', 28, 1, 100);
     const auth = env.SD_WEBUI_AUTH?.trim();
-    const lora = env.SD_WEBUI_LORA?.trim();
-    if (lora && !/^(?:<lora:[^<>\r\n]+>[ \t]*)+$/u.test(lora)) {
-      throw new Error('SD_WEBUI_LORA には WebUI が挿入する <lora:名前:強度> のタグを指定してください。');
-    }
-    const hires = hiresOptions(env, width, height);
-    return { provider, label: 'Stable Diffusion WebUI', generate: async ({ prompt, negativePrompt }) => {
+    const headers = { 'Content-Type': 'application/json', ...(auth && { Authorization: 'Basic ' + Buffer.from(auth).toString('base64') }) };
+    const defaultLora = loraSetting(env, 'SD_WEBUI_LORA');
+    const defaults = { width, height, steps, ...hiresOptions(env, width, height) };
+    const portraitPreset = webuiPortraitPreset(env);
+    return { provider, label: 'Stable Diffusion WebUI', generate: async ({ prompt, negativePrompt, kind }) => {
       const signal = AbortSignal.timeout(300000);
+      const preset = kind === 'portrait' ? portraitPreset : undefined;
+      const lora = preset?.lora ?? defaultLora;
       const sentPrompt = lora ? [prompt, lora].filter(Boolean).join(', ') : prompt;
-      const settings = { width, height, steps, ...hires };
+      const settings = preset ? { ...preset.settings, ...await portraitOverrides(base, preset, signal, headers) } : defaults;
       const response = await localResponse(base, '/sdapi/v1/txt2img', {
         signal, method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(auth && { Authorization: 'Basic ' + Buffer.from(auth).toString('base64') }) },
+        headers,
         body: JSON.stringify({
           prompt: sentPrompt, negative_prompt: negativePrompt, ...settings, seed: -1,
           batch_size: 1, n_iter: 1, send_images: true, save_images: false,

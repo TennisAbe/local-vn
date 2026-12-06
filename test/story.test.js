@@ -59,7 +59,7 @@ test('DeepInfra へ JSON モードを送信し、話者を補って使用量と�
     assert.deepEqual(payload.response_format, { type: 'json_object' });
     assert.equal(payload.reasoning_effort, 'none');
     assert.ok(payload.max_tokens >= 1000);
-    assert.match(payload.messages[0].content, /約250〜450字/);
+    assert.match(payload.messages[0].content, /約700〜1100字、6〜10ブロック/);
     return completion({ blocks }, { usage: { prompt_tokens: 550, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 120 } } });
   });
   const reply = await generateReply(storySession, [], parseInput('こんにちは'), deepInfraConfig);
@@ -123,7 +123,7 @@ test('Thinking を送信し、思考と最終回答を分けて処理する', as
     assert.equal(payload.reasoning_effort, 'high');
     assert.equal(payload.thinking, undefined);
     assert.equal(payload.temperature, undefined);
-    assert.equal(payload.max_tokens, 3072);
+    assert.equal(payload.max_tokens, 4608);
     return completion({ blocks: [{ kind: 'speech', text: '窓の外を見ておったのじゃ、若様。' }] }, { reasoning: '内部出力のダミー' });
   });
   const reply = await generateReply(storySession, [], parseInput('どうした？'), {
@@ -143,6 +143,17 @@ test('最終回答の JSON コードブロックを読み取る', async t => {
   assert.deepEqual(reply.blocks, [{ ...blocks[0], speaker: 'shuka' }]);
 });
 
+test('長い返答を10ブロックまで途中で落とさずに返す', async t => {
+  const blocks = Array.from({ length: 10 }, (_, index) => ({
+    kind: 'speech', speaker: 'shuka', text: `若様、書庫の${index + 1}番目の棚じゃ。${'棚の奥には古い手紙と破れた地図がある。'.repeat(4)}`,
+  }));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ blocks }));
+  const reply = await generateReply(storySession, [], parseInput('手がかりを教えて'), deepInfraConfig);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(reply.blocks, blocks);
+  assert.ok(reply.blocks.map(block => block.text).join('').length >= 700);
+});
+
 test('最終回答が途切れた場合は設定を維持して再試行し、使用量を合算する', async t => {
   const input = parseInput('*窓の外で鐘が鳴った*');
   let calls = 0;
@@ -151,10 +162,10 @@ test('最終回答が途切れた場合は設定を維持して再試行し、�
     assert.equal(payload.reasoning_effort, 'none');
     assert.deepEqual(payload.response_format, { type: 'json_object' });
     if (++calls === 1) {
-      assert.equal(payload.max_tokens, 1150);
+      assert.equal(payload.max_tokens, 2400);
       return completion('{"blocks":', { finishReason: 'length', usage: { prompt_tokens: 500, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 10 } } });
     }
-    assert.equal(payload.max_tokens, 1800);
+    assert.equal(payload.max_tokens, 3600);
     assert.match(payload.messages[0].content, /入力された地の文はアプリが先に表示します/);
     return completion({ blocks: [{ kind: 'speech', text: '朝の鐘じゃ、若様。' }] }, {
       usage: { prompt_tokens: 550, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 20 } },

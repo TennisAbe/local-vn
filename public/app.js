@@ -729,10 +729,17 @@ async function refreshPortraitDetails() {
       const { prompt, negativePrompt, settings, seed } = generation;
       rows.push(['WebUIに送った正のプロンプト', prompt]);
       if (negativePrompt) rows.push(['WebUIに送ったネガティブプロンプト', negativePrompt]);
+      if (settings.override_settings) {
+        const { sd_model_checkpoint, sd_vae, CLIP_stop_at_last_layers } = settings.override_settings;
+        rows.push(['チェックポイント', sd_model_checkpoint], ['VAE', sd_vae], ['Clip skip', String(CLIP_stop_at_last_layers)]);
+      }
       rows.push(['生成サイズとステップ数', `${settings.width} × ${settings.height} / ${settings.steps}ステップ`]);
-      rows.push(['Hires. fix', settings.enable_hr
-        ? `${settings.hr_scale}倍 / ${settings.hr_upscaler} / 追加${settings.hr_second_pass_steps}ステップ / Denoising strength ${settings.denoising_strength}`
-        : 'OFF']);
+      if (settings.sampler_name) rows.push(['サンプリング', `${settings.sampler_name} / ${settings.scheduler} / CFG ${settings.cfg_scale}`]);
+      const hires = settings.enable_hr ? [
+        `${settings.hr_scale}倍`, settings.hr_upscaler, `第2パス ${settings.hr_second_pass_steps || settings.steps}ステップ`,
+        `Denoising strength ${settings.denoising_strength}`, ...(settings.hr_cfg !== undefined ? [`CFG ${settings.hr_cfg}`] : []),
+      ].join(' / ') : 'OFF';
+      rows.push(['Hires. fix', hires]);
       if (seed !== undefined) rows.push(['Seed', String(seed)]);
     } else if (appearance) rows.push(['保存済みの外見設定', appearance]);
     content.replaceChildren(...rows.flatMap(([label, value]) => [element('dt', label), element('dd', value)]));

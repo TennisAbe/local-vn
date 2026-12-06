@@ -73,6 +73,45 @@ test('WebUIに毎回同じLoRAタグを送り、Hires. fixの二段目を指定�
   }), /Hires. fix/u);
 });
 
+test('WAI Illustriousの設定を立ち絵だけに適用し、チェックポイントとVAEを照合する', async t => {
+  const generator = createImageGenerator({ SD_WEBUI_PORTRAIT_PRESET: 'wai-illustrious', SD_WEBUI_LORA: '<lora:background:0.6>' });
+  const requests = [];
+  const checkpoint = 'anime/waiNSFWIllustrious_v140.safetensors [bdb59bac77]';
+  const vae = 'illustriousXLV20_v10.safetensors';
+  let vaeInstalled = true;
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    switch (new URL(url).pathname) {
+      case '/sdapi/v1/sd-models': return Response.json([{ title: checkpoint, model_name: 'anime/waiNSFWIllustrious_v140' }]);
+      case '/sdapi/v1/sd-vae': return Response.json(vaeInstalled ? [{ model_name: vae }] : []);
+      case '/sdapi/v1/txt2img':
+        requests.push(JSON.parse(body));
+        return Response.json({ images: [png] });
+      default: assert.fail(url);
+    }
+  });
+
+  const result = await generator.generate({ kind: 'portrait', prompt: 'standing maid', negativePrompt: 'bad anatomy' });
+  const { width, height, steps, sampler_name, scheduler, cfg_scale, enable_hr, hr_scale, hr_upscaler,
+    hr_second_pass_steps, denoising_strength, hr_cfg, ...settings } = result.generation.settings;
+  assert.deepEqual([width, height, steps, sampler_name, scheduler, cfg_scale], [736, 920, 20, 'DPM++ 2M SDE', 'Karras', 7]);
+  assert.deepEqual([enable_hr, hr_scale, hr_upscaler, hr_second_pass_steps, denoising_strength, hr_cfg], [true, 2, 'Latent', 0, 0.7, 7]);
+  assert.deepEqual(settings, {
+    override_settings: { sd_model_checkpoint: checkpoint, sd_vae: vae, CLIP_stop_at_last_layers: 1, sd_vae_overrides_per_model_preferences: true },
+    override_settings_restore_afterwards: true,
+  });
+  assert.deepEqual(requests[0], {
+    prompt: 'standing maid, <lora:One_Punch_Man_ILX1_64_V2_SD8:1>', negative_prompt: 'bad anatomy',
+    ...result.generation.settings, seed: -1, batch_size: 1, n_iter: 1, send_images: true, save_images: false,
+  });
+  await generator.generate({ prompt: 'empty hallway' });
+  assert.equal(requests[1].prompt, 'empty hallway, <lora:background:0.6>');
+  assert.equal(requests[1].width, 768);
+  assert.equal(requests[1].override_settings, undefined);
+  vaeInstalled = false;
+  await assert.rejects(generator.generate({ kind: 'portrait', prompt: 'standing maid' }), { code: 'WEBUI_PORTRAIT_VAE' });
+  assert.equal(requests.length, 2);
+});
+
 test('ComfyUIはAPI形式のワークフローにプロンプトを渡し、履歴の画像を取得する', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'noctalith-comfy-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -224,6 +224,7 @@ function portraitOptions(record, webui, templates, retry = false) {
     const base = templates?.prompt?.trimEnd();
     const character = appearance || record.name;
     return {
+      kind: 'portrait',
       prompt: base
         ? `${base}${base.endsWith(',') ? ' ' : ', '}${character}, ${framing}, ${composition}`
         : `${framing}, solo, ${composition}, anime visual novel sprite, ${character}`,

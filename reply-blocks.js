@@ -6,6 +6,7 @@ const speechKinds = new Set(['speech', 'dialogue', '台詞', 'セリフ']);
 const narrationKinds = new Set(['narration', 'narrative', '地の文', '描写']);
 
 export class ReplyFormatError extends Error {}
+export const replyBlockLimit = 12;
 
 export function resolveSpeaker(value, participants, roster) {
   const label = normalize(value);
@@ -44,7 +45,7 @@ function readBlock(block, present, roster, index, allowProtagonist) {
   return { kind: 'speech', speaker, text: named ? (prefix[2] ?? prefix[4] ?? prefix[6]).trim() : text, ...(expression && { expression }) };
 }
 
-export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster = cast, maxBlocks = 8,
+export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster = cast, maxBlocks = replyBlockLimit,
   { partial = false, visitors = [], scene, allowProtagonist = false } = {}) {
   if (!Array.isArray(reply?.blocks) || !reply.blocks.length || (!partial && reply.blocks.length > maxBlocks)) {
     throw new ReplyFormatError(`返信の blocks を1〜${maxBlocks}件にしてください。`);

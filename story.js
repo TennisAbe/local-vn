@@ -3,7 +3,7 @@ import { chatProviders, parseChatAnswer, readChatUsage, requestChat } from './ch
 import { selectDialogueExamples } from './dialogue-examples.js';
 import { expressions, expressionId } from './expressions.js';
 import { selectIntimateDialogue } from './intimate-dialogue.js';
-import { ReplyFormatError, resolveSpeaker, validateBlocks } from './reply-blocks.js';
+import { ReplyFormatError, replyBlockLimit, resolveSpeaker, validateBlocks } from './reply-blocks.js';
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
 import { recallStory, recentTurnCount } from './story-memory.js';
 import { isIntimateScene, storyStyle } from './story-style.js';
@@ -102,7 +102,7 @@ export async function generateReply(session, turns, input, config) {
       ],
     }];
   });
-  let historyBudget = 4400;
+  let historyBudget = 8000;
   const messagesFromHistory = [];
   const omittedRecent = new Set();
   for (const { index, messages } of history.reverse()) {
@@ -180,7 +180,7 @@ export async function generateReply(session, turns, input, config) {
       'blocks は会話相手の返答から書き、相手が話したあとにミカドの短い自然な受け答えを speaker=protagonist で入れてください。会話が続くときは相手とミカドのやり取りを必要なだけ続け、相手が質問や誘いに答える場合は、その前に質問や誘いの台詞を表示してください。発言の回数は会話の流れに合わせます。ミカドに新しい約束や重要な決断はさせません。会話相手がいなければミカドの自動返答も不要です。playerLines は再掲しません。',
     ] : ['最後の user の言葉を転載しないでください。主人公の台詞は含めません。']),
     '台詞には、声に出して自然な口語を使ってください。直前の言葉への一言が先です。キャラや場面に合うところで、即答、聞き返し、ツッコミ、言い直しを使い、本音が漏れるタイミングでも人物らしさを出してください。驚きや勢いは「！」、聞き返しや戸惑いは「？」など、声が変わるところに使い、静かに返す人物の間や短さも大切にしてください。',
-    '誰が誰に何を頼み、何を望むかが伝わるようにしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。一回の返信は日本語で全体約250〜450字、3〜6ブロックを目安にします。自然なやり取りを文量より優先してください。台詞は短い発話を軸に、地の文はその場の表情や仕草で会話の間を作ってください。',
+    '誰が誰に何を頼み、何を望むかが伝わるようにしてください。プロフィールにある関係の向きや、願っている人物と相手を入れ替えないでください。一回の返信は日本語で全体約700〜1100字、6〜10ブロックを目安にします。相手の言葉を受けて質問や提案を返し、応答によって表情や態度が変わる過程まで描いてください。同じ内容を言い直して長さを稼がず、短いやり取りで自然に区切れる場合は短く終えてください。',
     '性格や関係は今の話題への反応を選ぶために使い、長期の目標や背景の説明を脈絡なく持ち出さないでください。JSON の blocks に台詞（kind=speech）と三人称の地の文（kind=narration）を入れます。各ブロックには kind と text、台詞には話者の ID を speaker に必ず指定してください。',
     ...(actions.length ? ['入力された地の文はアプリが先に表示します。blocks には書かれた行動が起きた瞬間の表情や息づかいなど、会話相手の新しい反応とその直後の続きを書いてください。入力文を繰り返したり、成立済みの出来事をもう一度起こそうとしたりしないでください。'] : []),
     '台詞には、話者のその瞬間の気持ちが変わるところで expression を付けてください。' + JSON.stringify(expressions)
@@ -192,7 +192,7 @@ export async function generateReply(session, turns, input, config) {
   const latest = { role: 'user', content: JSON.stringify(input) };
   const thinking = config.thinking === true;
   const signal = AbortSignal.timeout(thinking ? 300000 : 180000);
-  let maxTokens = thinking ? 3072 : 1150;
+  let maxTokens = thinking ? 4608 : 2400;
   let usage;
   let failure;
   const recordUsage = data => {
@@ -230,7 +230,7 @@ export async function generateReply(session, turns, input, config) {
         }
       }
       requested = validateBlocks(reply, arrival ? [...participants, arrival.arrival] : participants, roster,
-        8 - Number(Boolean(arrival || plannedArrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene, allowProtagonist: speakAsMikado });
+        replyBlockLimit - Number(Boolean(arrival || plannedArrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene, allowProtagonist: speakAsMikado });
     } catch (error) {
       if (error instanceof ReplyFormatError) {
         failure = '話者や発言形式を確認できる返信を作れませんでした。入力は残っています。';
@@ -239,7 +239,7 @@ export async function generateReply(session, turns, input, config) {
         failure = error.message;
         instructions.push('前回の最終回答を読み取れませんでした。前の文章を続けず、必要な項目を含んだ短めの完全な JSON を最初から書いてください。');
       }
-      if (choice?.finish_reason === 'length') maxTokens = thinking ? 4608 : 1800;
+      if (choice?.finish_reason === 'length') maxTokens = thinking ? 6144 : 3600;
       continue;
     }
     if (arrival && (seen.has(blockKey(arrival)) || protagonistText.has(normalizeText(arrival.text)))) {
