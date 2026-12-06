@@ -16,7 +16,7 @@ export function newCharacterNames(input, roster, protagonist, place) {
   const found = new Set();
   for (const part of input) {
     if (part.kind !== 'narration') continue;
-    for (const { name } of entranceNames(part.text)) {
+    for (const { name } of entranceNames(part.text, roster, place)) {
       const character = entranceActor(name, roster, place)?.[1];
       const key = nameKey(character?.name ?? name);
       if (anonymous.test(name) || picked.has(key) || (character && (!character.generated || character.portrait))) continue;

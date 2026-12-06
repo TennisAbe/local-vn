@@ -4,27 +4,39 @@ import { join } from 'node:path';
 export const PROTAGONIST = 'protagonist';
 export const DEFAULT_COMPANION = 'shuka';
 
-const namedEntrance = /^(?:そこに|そこへ|それから|そして|すると|その時|突然)*(?:[、,]\s*)?(?<name>(?:謎の|見知らぬ|知らない|怪しい|一人の|旅の)?[\p{Script=Katakana}\p{Script=Han}A-Za-z\p{N}・ー]{2,25})(?:が|は)\s*(?:[^\p{P}\n]{1,20}(?:から|に|へ|を開けて))?(?:現れ(?:た|る)|姿を(?:現した|見せた)|登場(?:した|する)|入って(?:きた|来た|くる)|入室した|やって(?:きた|来た|くる)|来た)(?=$|[、,\s]|ので|けれど)/u;
-const entranceCommand = /^(?<name>[\p{L}\p{N}・ー]{1,30}?)(?:[ \t]*(?:が|は))?[ \t]*登場[。!]*$/u;
+const nameList = (part, separator) => `${part}(?:[ \\t]*(?:${separator})[ \\t]*${part})*`;
+const explicitSeparator = '、|,|および|及び';
+const namedPart = '(?:謎の|見知らぬ|知らない|怪しい|一人の|旅の)?[\\p{Script=Katakana}\\p{Script=Han}A-Za-z\\p{N}・ー]{2,25}';
+const nameShape = new RegExp(`^(?:${namedPart})$`, 'u');
+const katakanaName = /^[\p{Script=Katakana}・ー]{2,25}$/u;
+const groupSeparator = new RegExp(`\\s*(?:と|${explicitSeparator})\\s*`, 'gu');
+const nameHead = '[\\p{L}\\p{N}・ー、, \\t]{1,80}?';
+const namedEntrance = new RegExp(
+  `^(?:そこに|そこへ|それから|そして|すると|その時|突然)*(?:[、,]\\s*)?(?<name>${nameList(namedPart, 'と|' + explicitSeparator)})(?:が|は)\\s*(?:[^\\p{P}\\n]{1,20}(?:から|に|へ|を開けて))?(?:現れ(?:た|る)|姿を(?:現した|見せた)|登場(?:した|する)|入って(?:きた|来た|くる)|入室した|やって(?:きた|来た|くる)|来た)(?=$|[、,\\s]|ので|けれど)`, 'u',
+);
+const entranceCommand = new RegExp(`^(?<name>${nameHead})(?:[ \\t]*(?:が|は))?[ \\t]*登場[。!]*$`, 'u');
 const contactActor = '^(?:(?:ミカド|主人公|俺|僕|私)[はが]|(?:すると|そこへ|そこに|突然)|(?:廊下|入口|路地|店内|校門|道端|通り|校内|駅前)で)*';
 const passiveContact = 'に(?:絡まれ|声を(?:かけ|掛け)られ|話しかけられ|呼び止められ)(?:た|る)';
 const spokenContact = '(?:声を(?:かけ|掛け)|話しかけ|呼び止め)(?:た|る|て(?:きた|来た|くる|来る))';
 const activeContact = `[がは](?:ミカドに|主人公に|こちらに|俺に|僕に|私に)?(?:${spokenContact}|近づい(?:た|てきた|て来た)|近づいて(?:くる|来る))`;
-const encounter = new RegExp(`${contactActor}(?<name>[\\p{L}\\p{N}・ー]{1,30}?)(?:${passiveContact}|${activeContact})(?=$|\\s|ので|けれど)`, 'u');
+const encounter = new RegExp(`${contactActor}(?<name>${nameHead})(?:${passiveContact}|${activeContact})(?=$|\\s|ので|けれど)`, 'u');
 const arrivalPurpose = '(?:(?:邪魔|妨害|乱入|合流|相談|挨拶|報告)し|会い|逢い|迎え|呼び|誘い|探し|訪ね|助け|止め|話し|聞き|見|伝え|知らせ|連れ戻し)';
 const purposefulEntrance = new RegExp(
-  `${contactActor}(?<name>[\\p{L}\\p{N}・ー]{1,30}?)[がはも]\\s*(?:[^\\p{P}\\n]{1,24}?(?:を|と|へ|に))?${arrivalPurpose}に(?:来た|来る|きた|くる|やって(?:きた|くる|来た|来る))(?=$|\\s|ので|けれど)`, 'u',
+  `${contactActor}(?<name>${nameHead})[がはも]\\s*(?:[^\\p{P}\\n]{1,24}?(?:を|と|へ|に))?${arrivalPurpose}に(?:来た|来る|きた|くる|やって(?:きた|くる|来た|来る))(?=$|\\s|ので|けれど)`, 'u',
 );
 
 function readEntrance(text) {
   const line = text.normalize('NFKC').trim();
+  const declared = line.match(/^新キャラ:\s*([\p{L}\p{N}・ー]{1,30})$/u)?.[1];
+  if (declared) return { name: declared, literal: true };
   const direct = line.match(entranceCommand)?.groups.name;
-  const command = direct ?? line.split(/[、,]/u).map(clause => {
+  if (direct) return { name: direct.trim(), requiresReply: true };
+  for (const clause of [line, ...line.split(/[、,]/u)]) {
     const part = clause.trim();
-    return (part.match(encounter) ?? part.match(purposefulEntrance))?.groups.name;
-  }).find(Boolean);
-  if (command) return { name: command, requiresReply: true };
-  const name = line.match(/^新キャラ:\s*([\p{L}\p{N}・ー]{1,30})$/u)?.[1] ?? line.match(namedEntrance)?.groups.name;
+    const command = (part.match(encounter) ?? part.match(purposefulEntrance))?.groups.name;
+    if (command) return { name: command.trim(), requiresReply: true };
+  }
+  const name = line.match(namedEntrance)?.groups.name;
   if (name) return { name };
 }
 
@@ -32,10 +44,44 @@ export function entranceName(text) {
   return readEntrance(text)?.name;
 }
 
-export function* entranceNames(narration) {
+function splitEntranceSubject(subject, roster, place) {
+  const memo = new Map();
+  function split(text) {
+    if (memo.has(text)) return memo.get(text);
+    const character = entranceActor(text, roster, place)?.[1];
+    if ((character && !character.generated) || nameShape.test(text)) return [text];
+    for (const separator of text.matchAll(/\s*と\s*/gu)) {
+      const left = text.slice(0, separator.index).trim();
+      const right = text.slice(separator.index + separator[0].length).trim();
+      if (!left || !right || (!nameShape.test(left) && !entranceActor(left, roster, place))) continue;
+      const rest = split(right);
+      if (rest) {
+        const group = [left, ...rest];
+        memo.set(text, group);
+        return group;
+      }
+    }
+    const fallback = character ? [text] : null;
+    memo.set(text, fallback);
+    return fallback;
+  }
+  const members = subject.split(new RegExp(explicitSeparator, 'u')).map(part => part.trim());
+  // Unrecognized comma-delimited prefixes can be narration leading into the event.
+  return members.flatMap((member, index) => {
+    const names = split(member) ?? [member];
+    return index === members.length - 1 || names.every(name => katakanaName.test(name) || entranceActor(name, roster, place)) ? names : [];
+  });
+}
+
+export function* entranceNames(narration, roster = cast, place) {
   for (const match of narration.normalize('NFKC').replace(/「[^」]*」|『[^』]*』/gu, '□').matchAll(/[^。.!?\n]+/gu)) {
     const entrance = readEntrance(match[0]);
-    if (entrance) yield { ...entrance, index: match.index };
+    if (!entrance) continue;
+    const names = entrance.literal ? [entrance.name] : splitEntranceSubject(entrance.name, roster, place);
+    for (const name of names) {
+      yield names.length > 1 ? { name, index: match.index, group: entrance.name, requiresReply: true }
+        : { name, index: match.index, requiresReply: entrance.requiresReply };
+    }
   }
 }
 
@@ -118,6 +164,10 @@ export function entranceActor(name, roster, place) {
   });
 }
 
+function groupKey(name) {
+  return name.normalize('NFKC').replace(groupSeparator, 'と').toLowerCase();
+}
+
 function leadingCharacter(line, names) {
   const actor = names.find(({ name }) => line.startsWith(name));
   if (!actor) return;
@@ -169,17 +219,26 @@ export function* characterCues(scene, input, roster = cast, { allowSpeaking = tr
       continue;
     }
     const narration = line.replace(/「[^」]*」|『[^』]*』/gu, ' ');
+    const arrivals = allowSpeaking ? [...entranceNames(narration, roster, scene.place)] : [];
+    const groups = new Map(arrivals.filter(({ group }) => group).map(({ group, index }) => [groupKey(group), index]));
+    const replaced = new Map();
+    if (groups.size) {
+      for (const [id, character] of Object.entries(roster)) {
+        if (!character.generated) continue;
+        const index = groups.get(groupKey(character.name));
+        if (index !== undefined) replaced.set(id, index);
+      }
+    }
     const cues = names.flatMap(({ id, entrance, speech, departure }) => [
       ...Array.from(narration.matchAll(entrance), match => ({ id, action: 'enter', index: match.index })),
       ...(allowSpeaking ? Array.from(narration.matchAll(speech), match => ({ id, action: 'speak', index: match.index })) : []),
       ...Array.from(narration.matchAll(departure), match => ({ id, action: 'leave', index: match.index })),
-    ]);
-    if (allowSpeaking) {
-      for (const { name, index, requiresReply } of entranceNames(narration)) {
-        const id = entranceActor(name, roster, scene.place)?.[0];
-        if (id && (requiresReply || !cues.some(cue => cue.id === id && cue.action === 'enter'))) {
-          cues.push({ id, action: 'enter', index, requiresReply });
-        }
+    ]).filter(cue => !replaced.has(cue.id));
+    for (const [id, index] of replaced) cues.push({ id, action: 'leave', index });
+    for (const { name, index, requiresReply } of arrivals) {
+      const id = entranceActor(name, roster, scene.place)?.[0];
+      if (id && (requiresReply || !cues.some(cue => cue.id === id && cue.action === 'enter'))) {
+        cues.push({ id, action: 'enter', index, requiresReply });
       }
     }
     cues.sort((left, right) => left.index - right.index);

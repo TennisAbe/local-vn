@@ -72,6 +72,53 @@ test('短い登場指示からキャラを登録し、本人が答えるまで�
   assert.equal(result.blocks.find(block => block.kind === 'speech').speaker, person);
 });
 
+test('連名の登場指示では既存キャラそれぞれの登場と台詞を要求する', async t => {
+  const roster = {
+    ...cast,
+    C000149: { name: 'クイナ' },
+    C000150: { name: 'ソルベ' },
+    kotone: { name: 'ことね' },
+    legacy: { name: 'クイナとソルベ', generated: true },
+  };
+  const before = { ...opening, companion: 'legacy', participants: ['legacy'] };
+  for (const raw of ['クイナとソルベが迎えに来る', 'クイナ と ソルベが現れた', 'クイナ、ソルベ登場']) {
+    const input = parseInput(raw);
+    assert.equal(input[0].kind, 'narration');
+    assert.deepEqual(newCharacterNames(input, roster, 'ミカド'), []);
+    const { scene, addressed, departed } = prepareScene(before, input, roster, 'ミカド');
+    assert.deepEqual(scene.participants, ['C000149', 'C000150']);
+    assert.deepEqual(addressed, ['C000149', 'C000150']);
+    assert.ok(departed.has('legacy'));
+  }
+  const others = parseInput('エリスとマリアが迎えに来る');
+  assert.deepEqual(newCharacterNames(others, roster, 'ミカド'), ['エリス', 'マリア']);
+  const kotone = prepareScene(opening, parseInput('ことねとクイナが迎えに来た'), roster, 'ミカド');
+  assert.deepEqual(kotone.addressed, ['kotone', 'C000149']);
+  const context = parseInput('朝方、エリスに声をかけられる');
+  assert.deepEqual(newCharacterNames(context, roster, 'ミカド'), ['エリス']);
+
+  let calls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const prompt = JSON.parse(body).messages[0].content;
+    assert.match(prompt, /「クイナ」の話者 ID は C000149/u);
+    assert.match(prompt, /「ソルベ」の話者 ID は C000150/u);
+    assert.doesNotMatch(prompt, /「クイナとソルベ」の話者 ID/u);
+    const blocks = [{ kind: 'speech', speaker: 'C000149', text: 'ミカド様、支度はできたっすか？' }];
+    if (++calls === 2) {
+      assert.match(prompt, /話者 ID C000150 の本人の台詞/u);
+      blocks.push({ kind: 'speech', speaker: 'C000150', text: '二人で迎えに来たわよ。' });
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ blocks }) } }] });
+  });
+  const input = parseInput('クイナとソルベが迎えに来る');
+  const { scene, addressed, departed } = prepareScene(before, input, roster, 'ミカド');
+  const result = await generateReply({ scene, protagonist: 'ミカド' }, [], input, {
+    cast: roster, addressed, departed, apiKey: 'test-only', model: 'deepseek-ai/DeepSeek-V4.1-Flash',
+  });
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(result.blocks.filter(block => block.kind === 'speech').map(block => block.speaker), ['C000149', 'C000150']);
+});
+
 test('声をかけられる・絡まれる入力から、実際に関わる人物を会話に追加する', () => {
   for (const [raw, name] of [
     ['男に絡まれる', '男'],
