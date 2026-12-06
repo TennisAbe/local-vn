@@ -9,6 +9,7 @@ import { normalizePortrait } from './portrait-image.js';
 const normalize = name => name.normalize('NFKC').trim();
 const nameKey = name => normalize(name).toLowerCase();
 const anonymous = /^(?:誰か|人影|人物|全員|一同|皆|一行|声|影|扉|敵|客)$/u;
+const retryablePortrait = new Set(['PORTRAIT_BACKGROUND', 'PORTRAIT_EDGE', 'PORTRAIT_TOO_SHORT', 'PORTRAIT_TOO_WIDE', 'PORTRAIT_EMPTY']);
 
 export function newCharacterNames(input, roster, protagonist) {
   const known = new Map(Object.values(roster).map(character => [nameKey(character.name), character]));
@@ -83,22 +84,37 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
   async function generateImage(row) {
     const record = JSON.parse(row.record);
     const isPortrait = row.id.startsWith('n');
-    const options = isPortrait ? {
-      prompt: portraitPrompt(record),
-      negativePrompt: 'close-up, cropped head, cropped feet, bust, scenery, gradient background, cast shadow, green clothing, text, watermark',
-    } : backgroundPrompt(record);
+    const webuiPortrait = isPortrait && generator.provider === 'webui';
+    const options = isPortrait ? portraitOptions(record, webuiPortrait) : backgroundPrompt(record);
     let original;
+    let firstFailure;
     try {
       original = await generator.generate(options);
-      if (isPortrait) saveImage.run(await normalizePortrait(original.bytes), 'image/png', row.id);
-      else saveImage.run(original.bytes, original.mime, row.id);
+      if (!isPortrait) {
+        saveImage.run(original.bytes, original.mime, row.id);
+        return;
+      }
+      let image;
+      try {
+        image = await normalizePortrait(original.bytes);
+      } catch (error) {
+        if (!webuiPortrait || !(error instanceof ImageError) || !retryablePortrait.has(error.code)) throw error;
+        firstFailure = { code: error.code, details: error.details };
+        original = await generator.generate(portraitOptions(record, true, true));
+        image = await normalizePortrait(original.bytes);
+      }
+      saveImage.run(image, 'image/png', row.id);
     } catch (error) {
       const known = error instanceof ImageError;
+      const code = known ? error.code : 'IMAGE_STORAGE';
+      const details = firstFailure
+        ? { ...error.details, attempts: [firstFailure, { code, details: error.details }] }
+        : error.details;
       const failure = {
         time: new Date().toISOString(), provider: generator.provider, id: row.id, kind: isPortrait ? 'portrait' : 'background',
-        code: known ? error.code : 'IMAGE_STORAGE',
+        code,
         message: known ? error.message : '生成した画像を保存できませんでした。',
-        ...(known && { details: error.details }),
+        ...(details && { details }),
       };
       console.warn(`${generator.label} の画像生成を完了できませんでした（${row.id}）`, JSON.stringify(failure));
       saveImageError.run(JSON.stringify(failure), row.id);
@@ -149,7 +165,7 @@ export function createWorldAssets(db, generator, diagnosticsDirectory) {
 async function saveDiagnostics(directory, failure, original) {
   await mkdir(directory, { recursive: true });
   const suffix = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[original?.mime];
-  if (suffix && failure.code.startsWith('PORTRAIT_')) {
+  if (suffix && failure.kind === 'portrait') {
     const timestamp = failure.time.replace(/[:.]/gu, '-');
     const file = `${failure.id}-${timestamp}-rejected.${suffix}`;
     await writeFile(join(directory, file), original.bytes);
@@ -175,10 +191,21 @@ function backgroundPrompt({ name, backgroundDetail }) {
   };
 }
 
-function portraitPrompt(record) {
+function portraitOptions(record, webui, retry = false) {
   const oldAppearance = record.imagePrompt?.match(/gothic fantasy visual novel\. ([\s\S]*?) Visible from head to shoes,/u)?.[1];
   const appearance = record.appearance || oldAppearance || record.profile?.background || '';
-  return `FULL-BODY visual novel standing sprite of one anime fantasy character, ${record.name}. Full figure from the top of the hair to the soles of both shoes, including both legs and both feet. Wide framing, zoomed out, standing upright with arms close to the body, facing forward at eye level. Leave visible empty margins above the head, on both sides and below the shoes. Figure fills about 85 percent of the image height. ${appearance} Use a flat, uniform bright green chroma-key background (#00FF00), including the area under the feet. Reserve bright screen green for the background. No close-up, green screen reflections, cast shadow, floor, scenery, letters or borders.`;
+  if (webui) {
+    const framing = retry ? '(full body:1.45), (zoomed out:1.3), wide shot' : '(full body:1.35), wide shot';
+    const backdrop = retry ? '(light blue background:1.35)' : '(white background:1.35)';
+    return {
+      prompt: `${framing}, solo, standing, front view, centered, (simple background:1.3), ${backdrop}, flat solid color, head to toe, both shoes visible, blank space above head and below shoes, anime visual novel sprite, ${appearance || record.name}`,
+      negativePrompt: 'close-up, cropped, out of frame, cropped head, cropped feet, upper body, scenery, horizon, floor, textured background, gradient background, cast shadow, border, text, watermark',
+    };
+  }
+  return {
+    prompt: `FULL-BODY visual novel standing sprite of one anime fantasy character, ${record.name}. Full figure from the top of the hair to the soles of both shoes, including both legs and both feet. Wide framing, zoomed out, standing upright with arms close to the body, facing forward at eye level. Leave visible empty margins above the head, on both sides and below the shoes. Figure fills about 85 percent of the image height. ${appearance} Use a flat, uniform bright green chroma-key background (#00FF00), including the area under the feet. Reserve bright screen green for the background. No close-up, green screen reflections, cast shadow, floor, scenery, letters or borders.`,
+    negativePrompt: 'close-up, cropped head, cropped feet, bust, scenery, gradient background, cast shadow, green clothing, text, watermark',
+  };
 }
 
 async function makeCharacter(name, { chat, place, detail, protagonist }) {

@@ -75,6 +75,7 @@ test('透過できなかった原因と判定前の画像を残し、再起動�
   assert.equal(failed.imageError.code, 'PORTRAIT_BACKGROUND');
   assert.deepEqual(failed.imageError.details.failedChecks, ['PORTRAIT_BACKGROUND', 'PORTRAIT_TOO_WIDE', 'PORTRAIT_EDGE']);
   assert.equal(failed.imageError.details.requiredMargin, 8);
+  assert.deepEqual(failed.imageError.details.attempts.map(attempt => attempt.code), ['PORTRAIT_BACKGROUND', 'PORTRAIT_BACKGROUND']);
   const log = JSON.parse(await readFile(join(directory, 'image-errors.jsonl'), 'utf8'));
   assert.equal(log.id, failed.id);
   assert.deepEqual(await readFile(join(directory, log.rawImage)), bytes);
@@ -128,6 +129,52 @@ test('立ち絵の背景を透過し、登録済みキャラと同じ画像枠�
   assert.equal(alpha(320, 1137), 255);
   const opaque = await sharp({ create: { width, height, channels: 3, background: 'white' } }).png().toBuffer();
   await assert.rejects(normalizePortrait(opaque), /背景を分離/u);
+});
+
+test('WebUIの白い背景を透過し、人物の白い部分と緑の服は残す', async () => {
+  const sprite = await sharp(Buffer.from(`
+    <svg width="128" height="160" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="white"><stop stop-color="#f7f6f4"/><stop offset="1" stop-color="#ffffff"/></linearGradient></defs>
+      <rect width="128" height="160" fill="url(#white)"/>
+      <rect x="44" y="12" width="40" height="136" fill="#252532"/>
+      <rect x="55" y="25" width="18" height="18" fill="#fff"/>
+      <rect x="50" y="63" width="28" height="44" fill="#00db00"/>
+    </svg>
+  `)).png().toBuffer();
+  const output = await normalizePortrait(sprite);
+  const { data, info } = await sharp(output).raw().toBuffer({ resolveWithObject: true });
+  const pixel = (x, y) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
+  assert.deepEqual(pixel(60, 500), [0, 0, 0, 0]);
+  assert.deepEqual(pixel(320, 230), [255, 255, 255, 255]);
+  assert.deepEqual(pixel(320, 630), [0, 219, 0, 255]);
+});
+
+test('WebUIの背景判定に失敗した場合だけ構図を指定し直して1回再生成する', async t => {
+  const width = 128;
+  const height = 160;
+  const invalid = await sharp({ create: { width, height, channels: 3, background: 'white' } }).png().toBuffer();
+  const valid = await sharp(Buffer.from(`
+    <svg width="128" height="160" xmlns="http://www.w3.org/2000/svg">
+      <rect width="128" height="160" fill="#c2dcf0"/>
+      <rect x="44" y="12" width="40" height="136" fill="#303039"/>
+    </svg>
+  `)).png().toBuffer();
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const calls = [];
+  const assets = createWorldAssets(db, { provider: 'webui', label: 'WebUI', async generate(options) {
+    calls.push(options);
+    return { bytes: calls.length === 1 ? invalid : valid, mime: 'image/png' };
+  } });
+  const character = await assets.ensure('character', '試験のメイド');
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].prompt, /white background/u);
+  assert.match(calls[1].prompt, /zoomed out.*light blue background/u);
+  assert.equal(character.transparentPortrait, true);
+  assert.equal(character.imageError, undefined);
+  assert.match(character.portrait, /\?v=1$/u);
+  assert.equal((await assets.ensure('character', '試験のメイド')).portrait, character.portrait);
+  assert.equal(calls.length, 2);
 });
 
 test('背景生成を待たずに場所を返し、完了後は同じ画像を再利用する', async t => {

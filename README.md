@@ -92,6 +92,8 @@ SD_WEBUI_URL=http://127.0.0.1:7860
 
 生成サイズの初期値は768×1024、ステップ数は28です。必要に応じて `SD_WEBUI_WIDTH`、`SD_WEBUI_HEIGHT`、`SD_WEBUI_STEPS` で調整できます。WebUIでAPI認証を設定している場合は `SD_WEBUI_AUTH=ユーザー名:パスワード` も指定できます。
 
+立ち絵の生成では、WebUIに全身と単色背景を指定します。NOCTALITHは画像の外周からつながる単色背景を透過します。背景分離や構図の判定に失敗した場合は、構図と背景色の指示を変えてWebUIで1回再生成します。
+
 ### ComfyUI
 
 1. 使うテキストから画像生成するワークフローの正のプロンプト欄に `__NOCTALITH_PROMPT__` を設定します。負のプロンプトも渡す場合は、負の欄に `__NOCTALITH_NEGATIVE__` を設定します。Save Imageノードを含め、API形式で書き出したJSONを `data/comfyui-api.json` に置きます。モデル・ステップ数・解像度はワークフローで設定します。
@@ -106,7 +108,7 @@ COMFYUI_URL=http://127.0.0.1:8188
 
 ### 画像生成の診断
 
-失敗時はPowerShellと `data/image-diagnostics/image-errors.jsonl` に、失敗コード、画像ID、使用中の接続先、判定に使った寸法や余白を記録します。`PORTRAIT_BACKGROUND` は四隅に不透明な画素が残った状態、`PORTRAIT_EDGE` は端の余白不足、`PORTRAIT_TOO_SHORT` と `PORTRAIT_TOO_WIDE` は人物の寸法に関する判定です。同時に該当した判定は `failedChecks` に並びます。受信できた立ち絵が加工で失敗した場合は、同じフォルダーに画像ID付きの元画像も保存します。
+失敗時はPowerShellと `data/image-diagnostics/image-errors.jsonl` に、失敗コード、画像ID、使用中の接続先、判定に使った寸法や余白を記録します。`PORTRAIT_BACKGROUND` は四隅に不透明な画素が残った状態、`PORTRAIT_EDGE` は端の余白不足、`PORTRAIT_TOO_SHORT` と `PORTRAIT_TOO_WIDE` は人物の寸法に関する判定です。同時に該当した判定は `failedChecks` に並びます。`backgroundMethod` は透過処理に使った方式、`backgroundRemovedPercent` は除去した画素の割合、`attempts` は再生成した場合の試行別の判定です。立ち絵を受信して保存に失敗した場合は、同じフォルダーに最後に受信した元画像も保存します。
 
 画面上部の「キャラ設定」で、一人称・主人公の呼び方・口調・性格・基本設定・ミカドとの関係を確認・編集できます。変更は SQLite に保存され、次の生成から使われます。以前の版で取り込んだ資料の性格・基本設定・関係も表示したい場合は、上のコマンドで資料を取り込み直してください。
 
