@@ -6,10 +6,16 @@ export const DEFAULT_COMPANION = 'shuka';
 
 const namedEntrance = /^(?:そこに|そこへ|それから|そして|すると|その時|突然)*(?:[、,]\s*)?(?<name>(?:謎の|見知らぬ|知らない|怪しい|一人の|旅の)?[\p{Script=Katakana}\p{Script=Han}A-Za-z\p{N}・ー]{2,25})(?:が|は)\s*(?:[^\p{P}\n]{1,20}(?:から|に|へ|を開けて))?(?:現れ(?:た|る)|姿を(?:現した|見せた)|登場(?:した|する)|入って(?:きた|来た|くる)|入室した|やって(?:きた|来た|くる)|来た)(?=$|[、,\s]|ので|けれど)/u;
 const entranceCommand = /^(?<name>[\p{L}\p{N}・ー]{1,30}?)(?:[ \t]*(?:が|は))?[ \t]*登場[。!]*$/u;
+const contactActor = '^(?:(?:ミカド|主人公|俺|僕|私)[はが]|(?:すると|そこへ|そこに|突然)|(?:廊下|入口|路地|店内|校門|道端|通り|校内|駅前)で)*';
+const passiveContact = 'に(?:絡まれ|声を(?:かけ|掛け)られ|話しかけられ|呼び止められ)(?:た|る)';
+const spokenContact = '(?:声を(?:かけ|掛け)|話しかけ|呼び止め)(?:た|る|て(?:きた|来た|くる|来る))';
+const activeContact = `[がは](?:ミカドに|主人公に|こちらに|俺に|僕に|私に)?(?:${spokenContact}|近づい(?:た|てきた|て来た)|近づいて(?:くる|来る))`;
+const encounter = new RegExp(`${contactActor}(?<name>[\\p{L}\\p{N}・ー]{1,30}?)(?:${passiveContact}|${activeContact})(?=$|\\s|ので|けれど)`, 'u');
 
 function readEntrance(text) {
   const line = text.normalize('NFKC').trim();
-  const command = line.match(entranceCommand)?.groups.name;
+  const direct = line.match(entranceCommand)?.groups.name;
+  const command = direct ?? line.split(/[、,]/u).map(clause => clause.trim().match(encounter)?.groups.name).find(Boolean);
   if (command) return { name: command, requiresReply: true };
   const name = line.match(/^新キャラ:\s*([\p{L}\p{N}・ー]{1,30})$/u)?.[1] ?? line.match(namedEntrance)?.groups.name;
   if (name) return { name };
@@ -33,6 +39,7 @@ export const profileFields = {
   voice: { label: '口調・台詞例', max: 1200, context: 330 },
   personality: { label: '性格', max: 1200, context: 230 },
   background: { label: '基本設定', max: 1200, context: 260 },
+  arrivalTriggers: { label: '登場トリガー', max: 240 },
 };
 
 export function characterProfile(character) {
@@ -45,7 +52,7 @@ export function characterProfile(character) {
 export function characterPrompt(character) {
   return Object.entries(characterProfile(character)).flatMap(([field, value]) => {
     const { label, context } = profileFields[field];
-    return value ? [`${label}：${value.slice(0, context)}`] : [];
+    return value && context ? [`${label}：${value.slice(0, context)}`] : [];
   }).join('\n');
 }
 
@@ -92,6 +99,16 @@ export const cast = {
 export function companionFor(scene, roster = cast) {
   const id = scene?.companion;
   return id && id !== PROTAGONIST && Object.hasOwn(roster, id) ? id : DEFAULT_COMPANION;
+}
+
+export function entranceActor(name, roster, place) {
+  const key = name.normalize('NFKC').toLowerCase();
+  return Object.entries(roster).find(([id, character]) => {
+    if (id === PROTAGONIST) return false;
+    const actor = character.name.normalize('NFKC').toLowerCase();
+    return actor === key || (place && character.homePlace === place
+      && actor === (place + 'の' + name).normalize('NFKC').toLowerCase());
+  });
 }
 
 function leadingCharacter(line, names) {
@@ -152,9 +169,9 @@ export function* characterCues(scene, input, roster = cast, { allowSpeaking = tr
     ]);
     if (allowSpeaking) {
       for (const { name, index, requiresReply } of entranceNames(narration)) {
-        const actor = names.find(person => person.name === name);
-        if (actor && (requiresReply || !cues.some(cue => cue.id === actor.id && cue.action === 'enter'))) {
-          cues.push({ id: actor.id, action: 'enter', index, requiresReply });
+        const id = entranceActor(name, roster, scene.place)?.[0];
+        if (id && (requiresReply || !cues.some(cue => cue.id === id && cue.action === 'enter'))) {
+          cues.push({ id, action: 'enter', index, requiresReply });
         }
       }
     }

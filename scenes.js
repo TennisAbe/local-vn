@@ -1,4 +1,4 @@
-import { cast, characterCues, companionFor, PROTAGONIST } from './characters.js';
+import { cast, characterCues, characterProfile, companionFor, PROTAGONIST } from './characters.js';
 
 const rooms = [
   [PROTAGONIST, 'ミカド', 'mikado'],
@@ -57,6 +57,12 @@ export function resumeScene(session, roster) {
   return sceneWithParticipants(session.scene, roster, legacy);
 }
 
+export function moveScene(scene, place, roster) {
+  if (scene.place === place) return scene;
+  const participants = scene.participants.filter(id => !roster[id]?.homePlace || roster[id].homePlace === place);
+  return sceneWithParticipants({ ...scene, place, participants }, roster);
+}
+
 const placeNames = [...aliases.keys()].sort((a, b) => b.length - a.length).map(RegExp.escape).join('|');
 const travel = '(?:へ|に)(?:着(?:いた|いて|く)|到着(?:した|する)|移動(?:した|する|し)?|移っ(?:た|てきた)|戻(?:った|る)|入(?:った|る)|行(?:った|く)|来た|向かった|変わ(?:った|る))(?=$|[、,])';
 const movement = new RegExp(`^(${placeNames})${travel}`, 'u');
@@ -64,6 +70,20 @@ const sceneCut = new RegExp(`^場面転換[:、]?(${placeNames})$`, 'u');
 const newMovement = new RegExp(`^([^、,:]{1,40}?)${travel}`, 'u');
 const newSceneCut = /^場面転換[:,、]([^、,:]{1,40})$/u;
 const relativePlace = /^(?:どこ(?:か)?|そこ(?:ら)?|ここ(?:ら)?|こちら|そちら|あちら|あっち|こっち|外|中|部屋|先|奥|手前|上|下|向こう|近く|実家|いつもの場所|別の場所)$/u;
+const localRoles = [
+  [/服屋|衣料品店|洋服店|仕立て屋|ブティック|アパレル|服飾店/u, '店員', '売り場から歩み寄ってきた。', '用途や好みを聞き、具体的な服を一つ勧める。'],
+  [/学校|学園|学院|教室|キャンパス|大学|校舎/u, '生徒', 'こちらに気づき、声をかけてきた。', '授業や校内の話題など、そこにいる生徒らしく会話を始める。'],
+  [/喫茶|カフェ|レストラン|食堂|酒場|飲食店/u, '店員', '客席に近づいてきた。', '席や注文、店のおすすめなど、その場に合う案内をする。'],
+  [/書店|本屋|雑貨屋|薬屋|市場|商店|売店|スーパー|百貨店/u, '店員', '売り場から歩み寄ってきた。', '探し物を聞き、その売り場に合う品を案内する。'],
+  [/宿屋|旅館|ホテル/u, '受付係', '受付から声をかけてきた。', '宿泊や施設について用件を尋ねる。'],
+  [/病院|診療所|医院|クリニック/u, '受付係', '窓口から声をかけてきた。', '受付の用件を丁寧に尋ねる。'],
+  [/美術館|博物館|動物園|水族館/u, '案内係', '展示のそばから声をかけてきた。', '見どころや順路を一つ案内する。'],
+  [/駅|空港|船着場/u, '係員', '近くの案内所から声をかけてきた。', '行き先を聞き、必要な案内をする。'],
+];
+
+function localRole(place) {
+  return localRoles.find(([match]) => match.test(place));
+}
 
 function movementIn(text, roster, protagonist, allowNew) {
   const protagonistName = RegExp.escape(normalizePlace(protagonist));
@@ -86,13 +106,16 @@ function movementIn(text, roster, protagonist, allowNew) {
       if (name && (cut || (!npcMoves && !relativePlace.test(name)))) {
         destination = name;
       }
+    } else {
+      const name = action.match(newMovement)?.[1];
+      if (name && localRole(name) && !/[がはもに、,]/u.test(name)) destination = name;
     }
   }
   return destination;
 }
 
 export function prepareScene(scene, input, roster, protagonist) {
-  const next = sceneWithParticipants(scene, roster);
+  let next = sceneWithParticipants(scene, roster);
   const addressed = new Set();
   const departed = new Set();
   for (const part of input) {
@@ -100,7 +123,7 @@ export function prepareScene(scene, input, roster, protagonist) {
     const destination = part.kind === 'narration' || completedAction
       ? movementIn(part.text, roster, protagonist, part.kind === 'narration') : undefined;
     if (destination) {
-      next.place = destination;
+      next = moveScene(next, destination, roster);
       // A plain completed movement also works as an action without asterisks.
       if (part.kind === 'speech') { part.kind = 'narration'; delete part.speaker; }
     }
@@ -121,16 +144,53 @@ export function prepareScene(scene, input, roster, protagonist) {
   return { scene: next, addressed: [...addressed], departed };
 }
 
+function recentlyDeparted(turn, scene, id) {
+  return turn?.scene?.place === scene.place && turn.sceneBefore?.participants?.includes(id)
+    && !turn.scene.participants?.includes(id);
+}
+
+function quietScene(input) {
+  return input.some(({ text }) => /誰もいない|誰も入れない|誰も呼ばない|二人きり|二人だけで|一人きり/u.test(text));
+}
+
+export function plannedSceneArrival(scene, turns, input, roster, departed) {
+  if (quietScene(input)) return;
+  const last = turns.at(-1);
+  const text = input.map(part => part.text).join('\n').normalize('NFKC').toLowerCase();
+  for (const [id, character] of Object.entries(roster)) {
+    if (id === PROTAGONIST || scene.participants.includes(id) || departed?.has(id) || recentlyDeparted(last, scene, id)
+      || (character.homePlace && character.homePlace !== scene.place)) continue;
+    const triggers = characterProfile(character).arrivalTriggers.normalize('NFKC').toLowerCase().split(/[、,;\n]+/u);
+    const match = triggers.map(word => word.trim()).find(word => word && text.includes(word));
+    if (match) return { id, cue: 'がその場にやってきた。', reason: `話題の「${match}」に自然に関わる理由で登場する。` };
+  }
+  if (last?.scene?.place === scene.place || /(?:自室|寝室|私室|自宅)$/u.test(scene.place)) return;
+  const role = localRole(scene.place);
+  if (!role) return;
+  const [, job, cue, reason] = role;
+  const name = `${scene.place}の${job}`;
+  const id = Object.entries(roster).find(([id, character]) => id !== PROTAGONIST && character.name === name)?.[0];
+  if (id && (scene.participants.includes(id) || departed?.has(id))) return;
+  return { id, name, cue: 'が' + cue, reason };
+}
+
 export function sceneVisitors(scene, turns, input, roster, departed) {
   const previous = turns.at(-1);
-  if (scene.participants.length >= 3 || previous?.blocks.some(block => block.arrival)) return [];
+  if (scene.participants.length >= 3 || previous?.blocks.some(block => block.arrival) || quietScene(input)) return [];
   const location = locationFor(scene.place);
   const text = input.map(part => part.text).join('\n').normalize('NFKC');
   const mentioned = Object.entries(roster).filter(([, character]) => text.includes(character.name.normalize('NFKC'))).map(([id]) => id);
-  const candidates = location?.owner ? [location.owner, ...mentioned] : [...mentioned, ...(location?.visitors ?? [])];
-  const recentlyLeft = previous?.scene?.place === scene.place ? previous.sceneBefore?.participants : [];
-  return [...new Set(candidates)].filter(id => id !== PROTAGONIST && Object.hasOwn(roster, id) && !recentlyLeft?.includes(id)
-    && !scene.participants.includes(id) && !departed?.has(id)).slice(0, 3);
+  const eligible = id => id !== PROTAGONIST && Object.hasOwn(roster, id) && !recentlyDeparted(previous, scene, id)
+    && !scene.participants.includes(id) && !departed?.has(id)
+    && (!roster[id].homePlace || roster[id].homePlace === scene.place);
+  const preferred = [...new Set([...mentioned, ...(location?.visitors ?? [])])].filter(eligible);
+  if (location?.owner) return [...new Set([location.owner, ...preferred])].filter(eligible).slice(0, 3);
+  const settled = turns.length >= 2 && turns.slice(-2).every(turn => turn.scene?.place === scene.place);
+  if (!settled) return preferred.slice(0, 3);
+  const regulars = Object.keys(roster).filter(id => eligible(id) && !roster[id].generated && !preferred.includes(id));
+  if (!regulars.length) return preferred.slice(0, 3);
+  const offset = turns.length % regulars.length;
+  return [...preferred.slice(0, 2), ...regulars.slice(offset), ...regulars.slice(0, offset)].slice(0, 3);
 }
 
 export function readingBlocks(session) {

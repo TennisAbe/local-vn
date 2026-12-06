@@ -157,7 +157,8 @@ function renderPortraits(items, speaker, introStart) {
   const present = [...new Set(participants)].filter(id => id !== 'protagonist' && Object.hasOwn(cast, id) && !cast[id].hidden && !upcoming.has(id));
   const actor = Object.values(cast).find(character => character.name === session.protagonist);
   const lineup = [...(actor ? ['protagonist'] : []), ...present];
-  const priority = [speaker, items[session.cursor]?.expressionActor, previousSpeakers[0], session.scene.companion, 'protagonist', ...present];
+  const block = items[session.cursor];
+  const priority = [speaker, block?.arrival, block?.expressionActor, previousSpeakers[0], session.scene.companion, 'protagonist', ...present];
   const selected = [...new Set(priority)].filter(id => lineup.includes(id)).slice(0, 2);
   const visible = lineup.filter(id => selected.includes(id));
   const moods = new Map();

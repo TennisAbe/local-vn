@@ -12,7 +12,7 @@ import { dialogueExamplesFor } from './dialogue-examples.js';
 import intro from './intro.json' with { type: 'json' };
 import { loadIntimateDialogue } from './intimate-dialogue.js';
 import { createImageGenerator } from './local-diffusion.js';
-import { locationFor, locations, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
+import { locationFor, locations, moveScene, plannedSceneArrival, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
 import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from './world-assets.js';
@@ -212,32 +212,46 @@ async function makeTurn(session, history, raw, sceneBefore) {
   if (!apiKey) throw new RequestError(503, `.env.local に ${provider.key} を設定し、NOCTALITH を再起動してください。`);
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
+  sceneBefore = sceneWithParticipants(sceneBefore, activeCast());
   const model = modelName(provider);
   const option = chatModel(provider, model);
   const chat = { provider, apiKey, model, thinking: thinkingFor(provider, option) };
-  const newPeople = newCharacterNames(input, cast, session.protagonist)
-    .filter(name => ![...hidden].some(id => cast[id]?.name === name));
   const detail = input.filter(block => block.kind === 'narration').map(block => block.text).join(' ').slice(0, 450);
   const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), activeCast(), session.protagonist);
-  const characters = await Promise.all(newPeople.map(name => assets.ensure('character', name, {
-    chat, place: tentative.scene.place, protagonist: session.protagonist, detail, deferImage: true,
-  })));
-  for (const character of characters) {
+  const hiddenName = name => [...hidden].some(id => cast[id]?.name === name);
+  const newPeople = newCharacterNames(input, cast, session.protagonist, tentative.scene.place)
+    .filter(name => !hiddenName(name));
+  const registerCharacter = async (name, description, homePlace) => {
+    const character = await assets.ensure('character', name, {
+      chat, place: tentative.scene.place, protagonist: session.protagonist, detail: description, homePlace, deferImage: true,
+    });
     sourceCast[character.id] = character;
     cast[character.id] = withProfile(character.id, character);
-  }
+    return character.id;
+  };
+  await Promise.all(newPeople.map(name => registerCharacter(name, detail)));
   const roster = activeCast();
   const { scene, addressed, departed } = prepareScene(sceneBefore, input, roster, session.protagonist);
-  const background = scene.place !== sceneBefore.place ? placeAsset(scene.place) : null;
+  const playerAdded = addressed.length || scene.participants.some(id => !sceneBefore.participants.includes(id));
+  const plan = !playerAdded && plannedSceneArrival(scene, history, input, roster, departed);
   let reply;
   try {
+    let plannedArrival;
+    if (plan && (plan.id || !hiddenName(plan.name))) {
+      const id = plan.id ?? await registerCharacter(plan.name, plan.reason, scene.place);
+      roster[id] = cast[id];
+      scene.participants.push(id);
+      scene.companion = id;
+      addressed.push(id);
+      plannedArrival = { kind: 'narration', arrival: id, text: roster[id].name + plan.cue, reason: plan.reason };
+    }
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
-        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue,
+        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, plannedArrival,
         portraitExpressions: id => Object.keys(images.forCharacter(id)),
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),
-      background,
+      scene.place !== sceneBefore.place ? placeAsset(scene.place) : null,
     ]);
     reply = generated;
     if (place) scene.place = place.name;
@@ -245,7 +259,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
     throw new RequestError(502, error.message);
   }
   const arrival = reply.blocks.find(block => block.arrival)?.arrival;
-  if (arrival) {
+  if (arrival && !scene.participants.includes(arrival)) {
     scene.participants.push(arrival);
     scene.companion ??= arrival;
   }
@@ -494,7 +508,7 @@ const server = createServer(async (req, res) => {
       try {
         const location = await placeAsset(name, { detail, regenerate });
         if (location.name === session.scene.place) return sendSession(res, 200, session);
-        const moved = store(session, { ...session, scene: { ...session.scene, place: location.name }, cursor: 0, awaitingReply: true });
+        const moved = store(session, { ...session, scene: moveScene(session.scene, location.name, activeCast()), cursor: 0, awaitingReply: true });
         pending.delete(id);
         return sendSession(res, 200, moved);
       } finally {

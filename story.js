@@ -70,7 +70,8 @@ export async function generateReply(session, turns, input, config) {
   const addressed = config.addressed ?? [];
   const protagonist = session.protagonist ?? cast.protagonist.name;
   const speakAsMikado = config.speakAsMikado === true;
-  const visitors = sceneVisitors(scene, turns, input, roster, config.departed);
+  const plannedArrival = config.plannedArrival;
+  const visitors = plannedArrival ? [] : sceneVisitors(scene, turns, input, roster, config.departed);
   const intimateExamples = selectIntimateDialogue(config.intimateDialogue, input, turns, scene, session.awaitingReply);
   const intimate = intimateExamples.length > 0 || isIntimateScene(input, turns, scene, session.awaitingReply);
   const intimateReferenceTexts = new Set(intimateExamples.map(({ text }) => normalizeText(text)));
@@ -161,7 +162,8 @@ export async function generateReply(session, turns, input, config) {
     ...(speaker ? ['主な会話相手は「' + roster[speaker].name + '」です。その場にいる他の人物も、自然なら会話に加わってください。毎回全員に発言させる必要はありません。', ...profiles]
       : ['いま場面に会話相手はいません。']),
     ...(addressed.length ? [`今回${addressed.map(id => `「${roster[id].name}」`).join('、')}が直接呼ばれました、または発言する人物として指定されました。指定された全員の台詞をそれぞれの話者 ID で必ず含め、他の人物に代わりに答えさせないでください。`] : []),
-    ...(visitors.length ? ['自然に入室できる事情があるときだけ、次の候補から一人を加えても構いません。候補が入る場合は JSON に entrance を追加し、speaker に候補の話者 ID、text に本人の名前を含む短い登場の描写を書きます。登場しない場合は entrance を省略してください。候補以外を増やさないでください。候補: ' + JSON.stringify(visitors.map(id => ({ id, name: roster[id].name, profile: characterPrompt(roster[id]).slice(0, 540) })))]
+    ...(plannedArrival ? [`次の登場描写をアプリが先に表示します。「${plannedArrival.text}」 ${plannedArrival.reason} この人物本人の台詞で会話を始めてください。登場描写は繰り返さないでください。`] : []),
+    ...(visitors.length ? ['場所・役割・直前の話題に合い、進行中のやり取りを無理に遮らず自然に合流できるときだけ、次の候補から一人を加えても構いません。過去の話として名前が出ただけなら登場の理由にしません。候補が入る場合は JSON に entrance を追加し、speaker に候補の話者 ID、text に本人の名前を含む短い登場の描写を書きます。登場しない場合は entrance を省略してください。候補以外を増やさないでください。候補: ' + JSON.stringify(visitors.map(id => ({ id, name: roster[id].name, profile: characterPrompt(roster[id]).slice(0, 540) })))]
       : ['今回は新しい人物を登場させないでください。']),
     'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
     ...(protagonistContext ? ['主人公のプロフィール:\n' + protagonistContext] : []),
@@ -228,7 +230,7 @@ export async function generateReply(session, turns, input, config) {
         }
       }
       requested = validateBlocks(reply, arrival ? [...participants, arrival.arrival] : participants, roster,
-        8 - Number(Boolean(arrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene, allowProtagonist: speakAsMikado });
+        8 - Number(Boolean(arrival || plannedArrival)), { partial: attempt > 0, visitors: arrival ? [] : visitors, scene, allowProtagonist: speakAsMikado });
     } catch (error) {
       if (error instanceof ReplyFormatError) {
         failure = '話者や発言形式を確認できる返信を作れませんでした。入力は残っています。';
@@ -249,9 +251,10 @@ export async function generateReply(session, turns, input, config) {
     const playerText = new Set(player.map(block => normalizeText(block.text)));
     let npcSpoke = false;
     let mikadoSpoke = false;
+    const arrivalBlock = plannedArrival ?? arrival;
     const blocks = requested.filter(block => {
       const text = normalizeText(block.text);
-      if ((arrival && blockKey(block) === blockKey(arrival)) || seen.has(blockKey(block))
+      if ((arrivalBlock && blockKey(block) === blockKey(arrivalBlock)) || seen.has(blockKey(block))
         || protagonistText.has(text) || playerText.has(text) || references.get(block.speaker)?.has(text)
         || (block.kind === 'speech' && intimateReferenceTexts.has(text))) return false;
       if (block.kind === 'speech') {
@@ -320,9 +323,10 @@ JSON 形式は {"text":"主人公の台詞","expression":"neutral"} です。exp
         const { pronoun, address } = characterProfile(roster[id]);
         return { id, name, pronoun, address };
       });
+      const entrance = arrivalBlock && { kind: 'narration', arrival: arrivalBlock.arrival, text: arrivalBlock.text };
       return { model: config.model, thinking, ...(voices.length === 1 && { characterVoice: voices[0] }),
         ...(voices.length > 1 && { characterVoices: voices }), ...(usage && { usage }),
-        blocks: [...player, ...(arrival ? [arrival] : []), ...blocks] };
+        blocks: [...player, ...(entrance ? [entrance] : []), ...blocks] };
     }
     failure = '過去の返信、主人公の言葉、または台詞例の繰り返しが続いたため、保存しませんでした。';
     instructions.push('前回の生成は転載が含まれ、新しい返答になっていませんでした。最後の user の入力に直接答える新しい台詞を返してください。');

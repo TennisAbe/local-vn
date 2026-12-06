@@ -9,7 +9,7 @@ import { cast } from '../characters.js';
 import { requestImage } from '../deepinfra.js';
 import { createImageGenerator } from '../local-diffusion.js';
 import { normalizePortrait } from '../portrait-image.js';
-import { prepareScene } from '../scenes.js';
+import { moveScene, plannedSceneArrival, prepareScene, sceneVisitors } from '../scenes.js';
 import { generateReply, opening, parseInput } from '../story.js';
 import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from '../world-assets.js';
 
@@ -70,6 +70,52 @@ test('短い登場指示からキャラを登録し、本人が答えるまで�
   });
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(result.blocks.find(block => block.kind === 'speech').speaker, person);
+});
+
+test('声をかけられる・絡まれる入力から、実際に関わる人物を会話に追加する', () => {
+  for (const [raw, name] of [
+    ['男に絡まれる', '男'],
+    ['*廊下を歩いていると、エリスに声をかけられた*', 'エリス'],
+    ['新人お手伝いがこちらに話しかけてきた', '新人お手伝い'],
+  ]) {
+    const input = parseInput(raw);
+    assert.equal(input[0].kind, 'narration');
+    assert.deepEqual(newCharacterNames(input, cast, 'ミカド'), [name]);
+    const { scene, addressed } = prepareScene(opening, input, { ...cast, guest: { name } }, 'ミカド');
+    assert.deepEqual(scene.participants, ['shuka', 'guest']);
+    assert.deepEqual(addressed, ['guest']);
+  }
+  for (const raw of ['エリスに声をかけられるかも', '男に絡まれたらどうする？', '「エリスに声をかけられた」']) {
+    assert.equal(parseInput(raw)[0].kind, 'speech');
+    assert.deepEqual(newCharacterNames(parseInput(raw), cast, 'ミカド'), []);
+  }
+});
+
+test('場所に合う役割と登録キャラのトリガーを使い、店員は移動先へ連れていかない', () => {
+  const roster = { ...cast, shop: { name: '服屋の店員', homePlace: '服屋' }, wise: {
+    name: 'ワイズ', profile: { arrivalTriggers: '調査報告、蔵書整理\n目録' },
+  } };
+  const original = { ...opening, participants: ['shuka'] };
+  const shopInput = parseInput('服屋に入った');
+  const shop = prepareScene(original, shopInput, roster, 'ミカド').scene;
+  assert.equal(shop.place, '服屋');
+  const shopArrival = plannedSceneArrival(shop, [{ scene: original }], shopInput, roster, new Set());
+  assert.equal(shopArrival.id, 'shop');
+  assert.match(shopArrival.reason, /服を一つ勧める/u);
+  assert.equal(plannedSceneArrival(shop, [{ scene: shop }], shopInput, roster, new Set()), undefined);
+  const staffScene = { ...shop, participants: ['shuka', 'shop'], companion: 'shop' };
+  assert.deepEqual(newCharacterNames(parseInput('店員に声をかけられる'), roster, 'ミカド', shop.place), []);
+  assert.deepEqual(prepareScene(staffScene, parseInput('店員に声をかけられる'), roster, 'ミカド').addressed, ['shop']);
+  const school = moveScene(staffScene, '学校', roster);
+  assert.deepEqual(school.participants, ['shuka']);
+  assert.equal(plannedSceneArrival(school, [{ scene: staffScene }], parseInput('校内を見回す'), roster, new Set()).name, '学校の生徒');
+  const triggerInput = parseInput('そろそろ蔵書整理を始めようか');
+  assert.equal(plannedSceneArrival(original, [], triggerInput, roster, new Set()).id, 'wise');
+  assert.equal(plannedSceneArrival(original, [], triggerInput, roster, new Set(['wise'])), undefined);
+  assert.equal(plannedSceneArrival(school, [], parseInput('*誰もいない教室を見回す*'), roster, new Set()), undefined);
+  const quiet = { ...original, place: '温室' };
+  const earlier = Array.from({ length: 2 }, () => ({ scene: quiet, blocks: [] }));
+  assert.deepEqual(sceneVisitors(quiet, earlier, parseInput('植物を眺める'), roster), ['wise']);
 });
 
 test('同時に同じ場所を生成しても一度だけ課金 API を呼び、保存した画像を再利用する', async t => {

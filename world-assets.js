@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { characterProfile, entranceNames } from './characters.js';
+import { characterProfile, entranceActor, entranceNames } from './characters.js';
 import { chatModel, parseChatAnswer, requestChat } from './chat.js';
 import { ImageError } from './image-errors.js';
 import { normalizePortrait } from './portrait-image.js';
@@ -11,15 +11,14 @@ const nameKey = name => normalize(name).toLowerCase();
 const anonymous = /^(?:誰か|人影|人物|全員|一同|皆|一行|声|影|扉|敵|客)$/u;
 const retryablePortrait = new Set(['PORTRAIT_BACKGROUND', 'PORTRAIT_EDGE', 'PORTRAIT_TOO_SHORT', 'PORTRAIT_TOO_WIDE', 'PORTRAIT_EMPTY']);
 
-export function newCharacterNames(input, roster, protagonist) {
-  const known = new Map(Object.values(roster).map(character => [nameKey(character.name), character]));
+export function newCharacterNames(input, roster, protagonist, place) {
   const picked = new Set([nameKey(protagonist)]);
   const found = new Set();
   for (const part of input) {
     if (part.kind !== 'narration') continue;
     for (const { name } of entranceNames(part.text)) {
-      const key = nameKey(name);
-      const character = known.get(key);
+      const character = entranceActor(name, roster, place)?.[1];
+      const key = nameKey(character?.name ?? name);
       if (anonymous.test(name) || picked.has(key) || (character && (!character.generated || character.portrait))) continue;
       found.add(character?.name ?? name);
       picked.add(key);
@@ -238,7 +237,7 @@ function portraitOptions(record, webui, templates, retry = false) {
   };
 }
 
-async function makeCharacter(name, { chat, place, detail, protagonist }) {
+async function makeCharacter(name, { chat, place, detail, protagonist, homePlace }) {
   let profile = {};
   let appearance = '';
   if (chat?.apiKey) {
@@ -262,5 +261,6 @@ async function makeCharacter(name, { chat, place, detail, protagonist }) {
     name, world: '自動生成',
     profile: { ...profile, background: profile.background || detail?.slice(0, 250) || '新しく登場した人物。' },
     appearance,
+    ...(homePlace && { homePlace }),
   };
 }
