@@ -166,16 +166,20 @@ export function plannedSceneArrival(scene, turns, input, roster, departed) {
     if (id === PROTAGONIST || scene.participants.includes(id) || departed?.has(id) || recentlyDeparted(last, scene, id)
       || (character.homePlace && character.homePlace !== scene.place)) continue;
     const triggers = characterProfile(character).arrivalTriggers.normalize('NFKC').toLowerCase().split(/[、,;\n]+/u);
-    const match = triggers.map(word => word.trim()).filter(word => word && text.includes(word))
-      .sort((left, right) => right.length - left.length)[0];
-    if (match) candidates.push({ id, match, named: text.includes(character.name.normalize('NFKC').toLowerCase()) });
+    const matches = [...new Set(triggers.map(word => word.trim()).filter(word => word && text.includes(word)))];
+    if (matches.length) candidates.push({
+      id, matches,
+      named: text.includes(character.name.normalize('NFKC').toLowerCase()),
+      longest: Math.max(...matches.map(word => word.length)),
+    });
   }
   if (candidates.length) {
-    const rank = entry => Number(entry.named) * 1000 + entry.match.length;
-    candidates.sort((a, b) => rank(b) - rank(a));
-    const tied = candidates.filter(entry => rank(entry) === rank(candidates[0]));
-    const { id, match } = tied[turns.length % tied.length];
-    return { id, cue: 'がその場にやってきた。', reason: `話題の「${match}」に自然に関わる理由で登場する。` };
+    const compare = (a, b) => Number(b.named) - Number(a.named)
+      || b.matches.length - a.matches.length || b.longest - a.longest;
+    candidates.sort(compare);
+    const tied = candidates.filter(entry => compare(entry, candidates[0]) === 0);
+    const { id, matches } = tied[turns.length % tied.length];
+    return { id, cue: 'がその場にやってきた。', reason: `話題の「${matches.join('、')}」に自然に関わる理由で登場する。` };
   }
   if (last?.scene?.place === scene.place || /(?:自室|寝室|私室|自宅)$/u.test(scene.place)) return;
   const role = localRole(scene.place);

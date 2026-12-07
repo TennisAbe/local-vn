@@ -27,7 +27,7 @@ test('既存の取り込みデータに資料の呼び方と肩書のトリガ�
   ]));
   const roster = await loadCast(directory);
   assert.equal(roster.C000156.profile.address, 'ミカド様');
-  assert.match(roster.C000156.profile.arrivalTriggers, /ワイズ、司書長/);
+  assert.equal(roster.C000156.profile.arrivalTriggers, 'ワイズ、古書庫、司書長');
   assert.equal(roster.C000150.profile.address, 'マスター');
-  assert.match(roster.C000150.profile.arrivalTriggers, /氷軍団の副官/);
+  assert.equal(roster.C000150.profile.arrivalTriggers, 'ソルベ、氷軍団、副官、八星剣');
 });

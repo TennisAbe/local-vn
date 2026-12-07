@@ -165,6 +165,18 @@ test('場所に合う役割と登録キャラのトリガーを使い、店員�
   assert.deepEqual(sceneVisitors(quiet, earlier, parseInput('植物を眺める'), roster), ['wise']);
 });
 
+test('登場トリガーは名前を優先し、続いて一致した単語の数を優先する', () => {
+  const roster = {
+    earthLeader: { name: 'アヤメ', profile: { arrivalTriggers: 'アヤメ、土軍団、軍団長' } },
+    iceDeputy: { name: 'ソルベ', profile: { arrivalTriggers: 'ソルベ、氷軍団、副官' } },
+    earthDeputy: { name: 'クイナ', profile: { arrivalTriggers: 'クイナ、土軍団、副官' } },
+  };
+  const scene = { ...opening, participants: [] };
+  assert.equal(plannedSceneArrival(scene, [], parseInput('土軍団の副官はいる？'), roster).id, 'earthDeputy');
+  assert.equal(plannedSceneArrival(scene, [], parseInput('副官と土軍団について話す'), roster).id, 'earthDeputy');
+  assert.equal(plannedSceneArrival(scene, [], parseInput('アヤメ、土軍団の副官を知らない？'), roster).id, 'earthLeader');
+});
+
 test('前の行動を施設名に入れず、目的を持って来たキャラ本人の返答を要求する', async t => {
   const roster = { ...cast, yami: { name: 'ヤミ' }, ayame: { name: 'アヤメ' } };
   const starting = { ...opening, participants: ['yami'], companion: 'yami' };
