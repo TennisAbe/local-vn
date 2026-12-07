@@ -25,9 +25,20 @@ const arrivalPurpose = '(?:(?:邪魔|妨害|乱入|合流|相談|挨拶|報告)�
 const purposefulEntrance = new RegExp(
   `${contactActor}(?<name>${nameHead})[がはも]\\s*(?:[^\\p{P}\\n]{1,24}?(?:を|と|へ|に))?${arrivalPurpose}に(?:来た|来る|きた|くる|やって(?:きた|くる|来た|来る))(?=$|\\s|ので|けれど)`, 'u',
 );
+export const affiliatedRoles = ['配下', '部下', '手下', '従者', '使者', '側近'];
 const incidentalEntrance = new RegExp(
-  `${contactActor}(?<name>(?:[\\p{L}\\p{N}・ー]{1,30}の)?(?:配下|部下|手下|従者|使者|側近))[がはも]\\s*(?:[^\\p{P}\\n]{1,20}?(?:から|より))?(?:現れ(?:た|る)|姿を(?:現した|見せた)|やって(?:きた|くる|来た|来る)|入って(?:きた|くる|来た|来る)|登場(?:した|する)?)(?=$|[、,\\s]|ので|けれど)`, 'u',
+  `${contactActor}(?:[、,]\\s*)?(?<name>(?:(?<owner>[\\p{L}\\p{N}・ー]{1,30})の)?(?<role>${affiliatedRoles.join('|')}))[がはも]\\s*(?:[^\\p{P}\\n]{1,20}?(?:から|より))?(?:現れ(?:た|る|(?=[、,]))|姿を(?:現した|見せた)|やって(?:きた|くる|来た|来る)|入って(?:きた|くる|来た|来る)|登場(?:した|する)?)(?=$|[、,\\s]|ので|けれど)`, 'u',
 );
+
+export function affiliatedEntrance(text, roster, owners = Object.keys(roster)) {
+  const clauses = text.normalize('NFKC').replace(/「[^」]*」|『[^』]*』/gu, '□').split(/[。.!?\n]/u);
+  for (const clause of clauses) {
+    const { owner, role } = clause.trim().match(incidentalEntrance)?.groups ?? {};
+    if (!owner) continue;
+    const ownerId = owners.find(id => id !== PROTAGONIST && roster[id]?.name.normalize('NFKC') === owner);
+    if (ownerId) return { ownerId, ownerName: roster[ownerId].name, role };
+  }
+}
 
 function readEntrance(text) {
   const line = text.normalize('NFKC').trim();
@@ -110,10 +121,13 @@ export function characterProfile(character) {
 }
 
 export function characterPrompt(character) {
-  return Object.entries(characterProfile(character)).flatMap(([field, value]) => {
+  const affiliation = character.affiliation;
+  const fields = Object.entries(characterProfile(character)).flatMap(([field, value]) => {
     const { label, context } = profileFields[field];
     return value && context ? [`${label}：${value.slice(0, context)}`] : [];
-  }).join('\n');
+  });
+  if (affiliation) fields.unshift(`所属：${affiliation.ownerName}の${affiliation.role}`);
+  return fields.join('\n');
 }
 
 const firstPersonForms = 'わたくし/ワタクシ/わたし/ワタシ/あたし/アタシ/あーし/アーシ/ぼく/ボク/俺様/おれ/オレ/俺/僕/私/わらわ/妾/わっち/拙者/わし/儂/我輩/吾輩'.split('/');

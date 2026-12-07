@@ -167,7 +167,9 @@ export function createWorldAssets(db, generator, diagnosticsDirectory, portraitP
   return {
     ensure,
     async prepareCharacter(name, context) {
-      const id = idFor('character', name);
+      const { affiliation } = context;
+      const key = affiliation ? JSON.stringify([affiliation.ownerId, affiliation.role]) : name;
+      const id = idFor('character', key);
       const row = get.get(id);
       if (row) return { character: asset(row) };
       if (!drafting.has(id)) drafting.set(id, makeCharacter(normalize(name), context).finally(() => drafting.delete(id)));
@@ -278,7 +280,7 @@ function portraitOptions(record, webui, templates, retry = false) {
   };
 }
 
-async function makeCharacter(name, { chat, place, detail, protagonist, homePlace }) {
+async function makeCharacter(name, { chat, place, detail, protagonist, homePlace, affiliation }) {
   let profile = {};
   let appearance = '';
   if (chat?.apiKey) {
@@ -287,8 +289,8 @@ async function makeCharacter(name, { chat, place, detail, protagonist, homePlace
       const response = await requestChat({
         ...chat, thinking, maxTokens: thinking ? 3072 : 650, signal: AbortSignal.timeout(thinking ? 90000 : 40000),
         messages: [
-          { role: 'system', content: '日本語のファンタジーラブコメに新しく登場した人物一人の設定を作ります。場面に自然な役割と個性を与え、元の入力に明示された設定を守ります。出来事の続きを書かず、短い文字列 pronoun（一人称）、address（主人公の呼び方）、voice（口調と短い台詞例）、personality、background（役柄と外見）、relationship、appearance（画像生成用の英語の外見）を持つ JSON を返してください。' },
-          { role: 'user', content: JSON.stringify({ name, place, protagonist, introduction: detail }) },
+          { role: 'system', content: '日本語のファンタジーラブコメに新しく登場した人物一人の設定を作ります。場面に自然な役割と個性を与え、元の入力に明示された設定を守ります。affiliation が指定された場合は、ownerName に仕える role 本人を作り、主人とは別の口調・外見を与え、background に所属と主人との関係を書きます。出来事の続きを書かず、短い文字列 pronoun（一人称）、address（主人公の呼び方）、voice（口調と短い台詞例）、personality、background（役柄と外見）、relationship、appearance（画像生成用の英語の外見）を持つ JSON を返してください。' },
+          { role: 'user', content: JSON.stringify({ name, place, protagonist, introduction: detail, affiliation }) },
         ],
       });
       const result = parseChatAnswer(response?.choices?.[0], chat.provider);
@@ -303,5 +305,6 @@ async function makeCharacter(name, { chat, place, detail, protagonist, homePlace
     profile: { ...profile, background: profile.background || detail?.slice(0, 250) || '新しく登場した人物。' },
     appearance,
     ...(homePlace && { homePlace }),
+    ...(affiliation && { affiliation }),
   };
 }

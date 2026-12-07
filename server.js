@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { cleanCharacterImage, createCharacterImages, loadExpressionFiles } from './character-images.js';
 import { expressions } from './expressions.js';
-import { characterProfile, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
+import { affiliatedEntrance, characterProfile, DEFAULT_COMPANION, loadCast, profileFields, PROTAGONIST } from './characters.js';
 import { chatModel, chatProvider, chatProviders } from './chat.js';
 import { dialogueExamplesFor } from './dialogue-examples.js';
 import intro from './intro.json' with { type: 'json' };
@@ -251,17 +251,35 @@ async function makeTurn(session, history, raw, sceneBefore) {
   const roster = activeCast();
   const drafts = new Map();
   const portraitsToQueue = new Set();
-  const registerCharacter = async (name, description, homePlace) => {
+  const registerCharacter = async (name, description, homePlace, affiliation) => {
     const { character, draft } = await assets.prepareCharacter(name, {
-      chat, place: tentative.scene.place, protagonist: session.protagonist, detail: description, homePlace,
+      chat, place: tentative.scene.place, protagonist: session.protagonist, detail: description, homePlace, affiliation,
     });
+    if (hidden.has(character.id)) return;
     roster[character.id] = withProfile(character.id, character);
     if (draft) drafts.set(character.id, draft);
     portraitsToQueue.add(character.id);
     return character.id;
   };
-  await Promise.all(newPeople.map(name => registerCharacter(name, detail)));
+  const affiliatedDrafts = new Map();
+  const registerAffiliated = (affiliation, description) => {
+    const key = `${affiliation.ownerId}/${affiliation.role}`;
+    if (!affiliatedDrafts.has(key)) affiliatedDrafts.set(key,
+      registerCharacter(`${affiliation.ownerName}の${affiliation.role}`, description, undefined, affiliation));
+    return affiliatedDrafts.get(key);
+  };
+  const registeredAffiliates = new Set(Object.values(roster).filter(character => character.affiliation).map(character => character.name));
+  const explicitAffiliates = await Promise.all(input.filter(block => block.kind === 'narration')
+    .flatMap(block => block.text.split(/[。.!?！？\n]/u))
+    .flatMap(text => {
+      const affiliation = affiliatedEntrance(text, roster);
+      return affiliation ? [registerAffiliated(affiliation, text)] : [];
+    }));
+  await Promise.all(newPeople.filter(name => !registeredAffiliates.has(name)).map(name => registerCharacter(name, detail)));
   const { scene, addressed, departed } = prepareScene(sceneBefore, input, roster, session.protagonist);
+  for (const id of new Set(explicitAffiliates)) {
+    if (scene.participants.includes(id) && !addressed.includes(id)) addressed.push(id);
+  }
   const playerAdded = addressed.length || scene.participants.some(id => !sceneBefore.participants.includes(id));
   const plan = !playerAdded && plannedSceneArrival(scene, history, input, roster, departed);
   let reply;
@@ -273,7 +291,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
     }
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
-        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, suggestedArrival, worldLore,
+        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, suggestedArrival, worldLore, registerAffiliated,
         portraitExpressions: id => Object.keys(images.forCharacter(id)),
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),
@@ -347,7 +365,7 @@ async function characterSettings(req, res, id) {
   const portrait = images.forCharacter(id).neutral
     ?? (character.generated ? assets.get(id)?.portrait : character.portrait);
   return json(res, 200, {
-    id, name: character.name, portrait, profile: characterProfile(character),
+    id, name: character.name, portrait, profile: characterProfile(character), affiliation: character.affiliation,
     dialogueExamples: dialogueExamplesFor(id).map(([scene, , text]) => ({ scene, text })),
   });
 }
@@ -368,8 +386,8 @@ const publicLocations = locations.map(({ name, image, owner }) => ({ name, image
 function worldCatalogue() {
   const generatedCast = Object.fromEntries(assets.list('character').map(character => [character.id, character]));
   const roster = Object.fromEntries(Object.entries({ ...cast, ...generatedCast }).map(
-    ([id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait }]) =>
-      [id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait,
+    ([id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait, affiliation }]) =>
+      [id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait, affiliation,
         hidden: hidden.has(id), manual: id.startsWith('m'), expressions: images.forCharacter(id),
         portraitScale: setting('portrait-scale:' + id, 100) }],
   ));

@@ -798,6 +798,10 @@ function renderProfilePortrait() {
 async function loadCharacter() {
   const ticket = ++profileRequest;
   const id = characterPicker.value;
+  const affiliation = cast[id]?.affiliation;
+  const affiliationLabel = select('character-affiliation');
+  affiliationLabel.hidden = !affiliation;
+  affiliationLabel.textContent = affiliation ? `所属　${affiliation.ownerName}の${affiliation.role}` : '';
   const fields = select('profile-fields');
   const submit = charactersForm.querySelector('[type="submit"]');
   const status = select('character-status');

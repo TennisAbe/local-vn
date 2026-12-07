@@ -316,6 +316,39 @@ test('未登録の配下の報告を主人の台詞にした場合は、地の�
   assert.equal(calls, 4);
 });
 
+test('生成結果に現れた配下は、所属を確定してそのターンから別の話者IDで話す', async t => {
+  const ownerId = 'C000199';
+  const roster = { ...cast, [ownerId]: { name: 'アスティリア', profile: { pronoun: '私' } } };
+  const scene = { ...opening, companion: ownerId, participants: [ownerId] };
+  const id = 'n' + '1'.repeat(24);
+  const appearance = 'そこに、アスティリアの配下が陰より現れた。';
+  const report = 'アスティリア様。第八区画で異変がありました。';
+  const answer = { kind: 'speech', speaker: ownerId, text: '聞いているわ。続けなさい。' };
+  let response;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /speaker は @affiliated/);
+    return completion(response);
+  });
+  const registration = t.mock.fn(async affiliation => {
+    assert.deepEqual(affiliation, { ownerId, ownerName: 'アスティリア', role: '配下' });
+    roster[id] = { name: 'アスティリアの配下', affiliation };
+    return id;
+  });
+  for (const entrance of [{ owner: ownerId, role: '配下', text: appearance }, undefined]) {
+    response = { entrance, blocks: [
+      ...(!entrance ? [{ kind: 'narration', text: appearance }] : []),
+      { kind: 'speech', speaker: entrance ? '@affiliated' : '配下', text: report }, answer,
+    ] };
+    const reply = await generateReply({ ...storySession, scene }, [], parseInput('外が騒がしいな。'),
+      { ...deepInfraConfig, cast: roster, registerAffiliated: registration });
+    assert.deepEqual(reply.blocks, [{ kind: 'narration', arrival: id, text: appearance },
+      { kind: 'speech', speaker: id, text: report }, answer]);
+    assert.deepEqual(reply.characterVoices.map(actor => actor.id), [id, ownerId]);
+  }
+  assert.equal(registration.mock.callCount(), 2);
+});
+
 test('話者の指定を省略した返信も、設定に反する一人称なら受け付けない', async t => {
   const id = 'C900001';
   const config = { ...deepInfraConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ' } } } };

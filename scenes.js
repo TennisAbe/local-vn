@@ -153,7 +153,7 @@ function recentlyDeparted(turn, scene, id) {
     && !turn.scene.participants?.includes(id);
 }
 
-function quietScene(input) {
+export function quietScene(input) {
   return input.some(({ text }) => /誰もいない|誰も入れない|誰も呼ばない|二人きり|二人だけで|一人きり/u.test(text));
 }
 

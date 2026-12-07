@@ -1,10 +1,10 @@
-import { cast, characterProfile, characterPrompt, DEFAULT_COMPANION, dialogueCheck, entranceName, PROTAGONIST } from './characters.js';
+import { affiliatedEntrance, affiliatedRoles, cast, characterProfile, characterPrompt, DEFAULT_COMPANION, dialogueCheck, entranceName, PROTAGONIST } from './characters.js';
 import { chatProviders, parseChatAnswer, readChatUsage, requestChat } from './chat.js';
 import { selectDialogueExamples } from './dialogue-examples.js';
 import { expressions, expressionId } from './expressions.js';
 import { selectIntimateDialogue } from './intimate-dialogue.js';
 import { ReplyFormatError, replyBlockLimit, resolveSpeaker, validateBlocks } from './reply-blocks.js';
-import { sceneVisitors, sceneWithParticipants } from './scenes.js';
+import { quietScene, sceneVisitors, sceneWithParticipants } from './scenes.js';
 import { recallStory, recentTurnCount } from './story-memory.js';
 import { commonStoryStyle, isIntimateScene, storyStyle } from './story-style.js';
 import { selectWorldLore } from './world-lore.js';
@@ -61,6 +61,40 @@ function playerBlocks(input, polished, check) {
       && !/[\r\n]/u.test(line) && !check?.(line);
     return { kind, speaker, text: valid ? line.trim() : text.trim(), playerInput: true };
   });
+}
+
+const affiliatedSpeaker = '@affiliated';
+
+function affiliatedProposal(reply, roster, participants) {
+  const entrance = reply?.entrance;
+  if (entrance && (Object.hasOwn(entrance, 'owner') || Object.hasOwn(entrance, 'role'))) {
+    const ownerId = resolveSpeaker(entrance.owner, participants, roster);
+    if (!ownerId || !affiliatedRoles.includes(entrance.role)) {
+      throw new ReplyFormatError('所属人物の entrance には同席者の owner ID と、許可された role が必要です。');
+    }
+    const text = typeof entrance.text === 'string' ? entrance.text.trim() : '';
+    if (!text || text.length > 360) throw new ReplyFormatError('所属人物の entrance に短い登場の地の文を入れてください。');
+    return { affiliation: { ownerId, ownerName: roster[ownerId].name, role: entrance.role }, text };
+  }
+  if (entrance || !Array.isArray(reply?.blocks)) return;
+  for (const block of reply.blocks) {
+    if (!['narration', 'narrative', '地の文', '描写'].includes(block?.kind ?? block?.type)) continue;
+    const text = block.text ?? block.content;
+    if (typeof text !== 'string' || text.length > 1200) continue;
+    const affiliation = affiliatedEntrance(text, roster, participants);
+    if (affiliation) return { affiliation, text };
+  }
+}
+
+function resolveAffiliatedLines(reply, id, affiliation, participants, roster) {
+  const aliases = [affiliatedSpeaker, `${affiliation.ownerName}の${affiliation.role}`.normalize('NFKC')];
+  if (!participants.some(actor => actor !== id
+    && (roster[actor].affiliation?.role === affiliation.role || roster[actor].name === affiliation.role))) aliases.push(affiliation.role);
+  const blocks = Array.isArray(reply.blocks) ? reply.blocks.map(block => {
+    const speaker = block?.speaker ?? block?.name;
+    return typeof speaker === 'string' && aliases.includes(speaker.normalize('NFKC').trim()) ? { ...block, speaker: id } : block;
+  }) : reply.blocks;
+  return { ...reply, blocks };
 }
 
 export async function generateReply(session, turns, input, config) {
@@ -136,7 +170,8 @@ export async function generateReply(session, turns, input, config) {
   const portraitExpressions = Object.fromEntries([...new Set([...participants, ...visitors, PROTAGONIST])]
     .map(id => [id, config.portraitExpressions?.(id) ?? []]).filter(([, variants]) => variants.length > 0));
   const actorList = participants.map(id => `${id}（${roster[id].name}）`).join('、') || 'なし';
-  const entranceRule = visitors.length ? `新しい話者を加える場合のみ、${visitors.join('、')} のいずれかの ID で entrance を付けてください。` : 'entrance は省略してください。';
+  const canAddAffiliated = Boolean(config.registerAffiliated && participants.length && !quietScene(input));
+  const entranceRule = visitors.length ? `登録済みの候補は ${visitors.join('、')} のいずれかの ID で entrance を付けてください。` : '';
   const lore = selectWorldLore(config.worldLore ?? [], scene, input, turns.at(-1)?.scene);
   const references = new Map();
   const profiles = [...participants].sort().map(id => {
@@ -157,7 +192,7 @@ export async function generateReply(session, turns, input, config) {
     'user はプレイヤーの入力です。kind=speech は主人公の台詞、kind=narration は場面を進める地の文です。主人公の名前は舞台設定の protagonist です。',
     'プロフィールの一人称・呼び方・口調は台詞の固定設定です。過去の返信と食い違う場合はプロフィールを優先してください。本人の台詞で自分を第三者のように評さず、一人称は必要なときだけ設定どおりに使ってください。一人称が未設定なら、自然に省略できる限り省略してください。',
     '台詞ごとに、実際に話している人物の ID を speaker に入れてください。登場した人物が用件を告げ、その場にいた人物が答えるときは、それぞれ別の話者 ID の台詞に分けます。',
-    '「〇〇様」のような呼びかけは、呼びかけている側の台詞です。未登録の配下・店員・通行人などが場面にいる場合、その人物の発言は話者 ID を借りて台詞にせず、地の文で間接的に伝えてください。たとえば「配下が膝をつき、境界の異変を報告した。」と書き、報告を受けた人物の返事をその人物の台詞にします。',
+    '「〇〇様」のような呼びかけは、呼びかけている側の台詞です。話者として追加していない未登録の配下・店員・通行人などの発言は、地の文で間接的に伝えてください。たとえば「配下が膝をつき、境界の異変を報告した。」と書き、報告を受けた人物の返事をその人物の台詞にします。',
     '入力の地の文は、プレイヤーが場面に置いた人物の行動や出来事です。完了した出来事は、過去の返答と違っていても、今回起きた事実として受け取ってください。「〜しようとする」など、試みと書かれた行動は結果が未確定です。',
     '最後の user メッセージに対する次の返信だけを返してください。質問には具体的に答え、提案や話題の変更にはその内容に触れてください。',
     '過去の会話を転載しないでください。入力にない主人公の行動や内心を地の文で決めないでください。舞台設定の場所を守り、髪色や髪の長さなど外見をプロフィールから確認できない場合は付け足さないでください。',
@@ -187,8 +222,9 @@ export async function generateReply(session, turns, input, config) {
     ...profiles.map(({ reference }) => reference).filter(Boolean),
     ...(addressed.length ? [`今回${addressed.map(id => `「${roster[id].name}」`).join('、')}が直接呼ばれました、または登場・発言する人物として指定されました。指定された全員の台詞をそれぞれの話者 ID で必ず含めてください。登場した人物には来た目的や直前の出来事に沿う台詞を返させます。`] : []),
     ...(suggestedArrival ? [`「${roster[suggestedArrival.id].name}」は任意の登場候補です。手がかりは「${suggestedArrival.reason}」です。手がかりが今いる人物の行動を説明しているだけなら、そのまま今の人物のやり取りを描いてください。`] : []),
-    ...(visitors.length ? ['場所・役割・直前の話題に合い、進行中のやり取りを無理に遮らず自然に合流できるときだけ、次の候補から一人を加えても構いません。まず現在の入力にその場の人物が反応できる間を取り、合流するなら本人がこの場所に来た理由や、入室や声かけのきっかけを具体的に描いてください。候補が入る場合は JSON に entrance を追加し、speaker に候補の話者 ID、text に本人の名前を含む短い登場描写を書きます。entrance は初台詞の直前に表示されるので、blocks に同じ登場描写を入れず、本人の台詞を含めてください。登場しない場合は entrance を省略してください。候補以外を増やさないでください。候補: ' + JSON.stringify(visitors.map(id => ({ id, name: roster[id].name, profile: characterPrompt(roster[id]).slice(0, 540) })))]
-      : ['今回は現在発言できる人物だけに台詞ブロックを作ってください。']),
+    ...(visitors.length ? ['場所・役割・直前の話題に合い、進行中のやり取りを無理に遮らず自然に合流できるときだけ、次の候補から一人を加えても構いません。まず現在の入力にその場の人物が反応できる間を取り、合流するなら本人がこの場所に来た理由や、入室や声かけのきっかけを具体的に描いてください。候補が入る場合は JSON に entrance を追加し、speaker に候補の話者 ID、text に本人の名前を含む短い登場描写を書きます。entrance は初台詞の直前に表示されるので、blocks に同じ登場描写を入れず、本人の台詞を含めてください。登場しない場合は entrance を省略してください。候補: ' + JSON.stringify(visitors.map(id => ({ id, name: roster[id].name, profile: characterPrompt(roster[id]).slice(0, 540) })))]
+      : canAddAffiliated ? [] : ['今回は現在発言できる人物だけに台詞ブロックを作ってください。']),
+    ...(canAddAffiliated ? [`会話の流れから同席者に仕える人物が報告や用件のため実際に現れる場合、登録済みの候補に代えて一人だけ所属人物を追加できます。JSON の entrance は {"owner":"仕えている相手の話者ID","role":"配下","text":"登場の地の文"} の形式にします。role は ${affiliatedRoles.join('、')} のいずれかです。本人の台詞の speaker は ${affiliatedSpeaker} にし、主人の返事は主人の ID で作ってください。すでに発言できる人物なら既存の ID を使います。話題に上がっただけなら追加しません。`] : []),
     ...(mikadoExamples.length ? ['ミカドの口調例（文面を転載せず、今回の文脈に合わせる）: ' + JSON.stringify(mikadoExamples)] : []),
     ...storyStyle(roster, [...participants, ...visitors], protagonist, intimate),
     ...(intimateExamples.length ? [
@@ -231,10 +267,19 @@ export async function generateReply(session, turns, input, config) {
     recordUsage(data);
     const choice = data?.choices?.[0];
     if (choice?.finish_reason === 'content_filter') throw new Error(`${provider.name} が生成内容を制限しました。`);
-    let reply, requested, arrival;
+    let reply, requested, arrival, affiliatedId;
     try {
       reply = parseChatAnswer(choice, provider);
-      if (reply?.entrance != null) {
+      const proposal = canAddAffiliated && affiliatedProposal(reply, roster, participants);
+      if (proposal) {
+        affiliatedId = await config.registerAffiliated(proposal.affiliation, proposal.text);
+        if (!affiliatedId || !Object.hasOwn(roster, affiliatedId)) {
+          throw new ReplyFormatError('この所属人物を登場させられません。別の人物に台詞を移さず、地の文で描いてください。');
+        }
+        checks.set(affiliatedId, dialogueCheck(roster[affiliatedId], protagonist));
+        reply = resolveAffiliatedLines(reply, affiliatedId, proposal.affiliation, participants, roster);
+        if (!participants.includes(affiliatedId)) arrival = { kind: 'narration', arrival: affiliatedId, text: proposal.text };
+      } else if (reply?.entrance != null) {
         const id = resolveSpeaker(reply.entrance.speaker, visitors, roster);
         const text = typeof reply.entrance.text === 'string' ? reply.entrance.text.trim() : '';
         if (!id || reply.entrance.speaker == null || !text.includes(roster[id].name) || text.length > 360) {
@@ -248,7 +293,7 @@ export async function generateReply(session, turns, input, config) {
     } catch (error) {
       if (error instanceof ReplyFormatError) {
         failure = '話者や発言形式を確認できる返信を作れませんでした。入力は残っています。';
-        instructions.push(`${error.message} 現在の話者は ${actorList} です。${entranceRule} 次の形式で今回の会話だけを書き直してください。${JSON.stringify(example)}`);
+        instructions.push(`${error.message} 現在の話者は ${actorList} です。${entranceRule} 同席者に仕える新しい人物を追加するときは、上記の所属人物用の形式に従ってください。今回の会話だけを書き直してください。${JSON.stringify(example)}`);
       } else {
         failure = error.message;
         instructions.push('前回の最終回答を読み取れませんでした。前の文章を続けず、必要な項目を含んだ短めの完全な JSON を最初から書いてください。');
@@ -290,6 +335,11 @@ export async function generateReply(session, turns, input, config) {
     if (conflict) {
       failure = `${roster[conflict.speaker].name}の台詞がキャラ設定と一致しなかったため、保存しませんでした。${conflict.reason}`;
       instructions.push('前回の台詞を、今の話題に沿って書き直してください。' + failure);
+      continue;
+    }
+    if (affiliatedId && !speeches.some(block => block.speaker === affiliatedId)) {
+      failure = '登場した所属人物本人の台詞を確認できませんでした。';
+      instructions.push(`${failure} ${roster[affiliatedId].name}が話す内容を別人に割り当てず、speaker を ${affiliatedSpeaker} にしてください。`);
       continue;
     }
     const missing = addressed.filter(id => !speeches.some(block => block.speaker === id));
