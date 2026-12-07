@@ -239,21 +239,24 @@ async function makeTurn(session, history, raw, sceneBefore) {
   if (!apiKey) throw new RequestError(503, `.env.local に ${provider.key} を設定し、NOCTALITH を再起動してください。`);
   const input = parseInput(raw);
   if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
-  sceneBefore = sceneWithParticipants(sceneBefore, activeCast());
+  const belongsToStory = character => !character.storyId || character.storyId === session.id
+    || sceneBefore.participants?.includes(character.id);
+  const roster = Object.fromEntries(Object.entries(activeCast()).filter(([, character]) => belongsToStory(character)));
+  sceneBefore = sceneWithParticipants(sceneBefore, roster);
   const model = modelName(provider);
   const option = chatModel(provider, model);
   const chat = { provider, apiKey, model, thinking: thinkingFor(provider, option) };
   const detail = input.filter(block => block.kind === 'narration').map(block => block.text).join(' ').slice(0, 450);
-  const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), activeCast(), session.protagonist);
-  const hiddenName = name => [...hidden].some(id => cast[id]?.name === name);
-  const newPeople = newCharacterNames(input, cast, session.protagonist, tentative.scene.place)
+  const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), roster, session.protagonist);
+  const normalizeName = name => name.normalize('NFKC').trim().toLowerCase();
+  const hiddenName = name => [...hidden].some(id => cast[id] && belongsToStory(cast[id]) && normalizeName(cast[id].name) === normalizeName(name));
+  const newPeople = newCharacterNames(input, roster, session.protagonist, tentative.scene.place)
     .filter(name => !hiddenName(name));
-  const roster = activeCast();
   const drafts = new Map();
   const portraitsToQueue = new Set();
-  const registerCharacter = async (name, description, homePlace, affiliation) => {
+  const registerCharacter = async (name, description, homePlace, affiliation, storyId) => {
     const { character, draft } = await assets.prepareCharacter(name, {
-      chat, place: tentative.scene.place, protagonist: session.protagonist, detail: description, homePlace, affiliation,
+      chat, place: tentative.scene.place, protagonist: session.protagonist, detail: description, homePlace, affiliation, storyId,
     });
     if (hidden.has(character.id)) return;
     roster[character.id] = withProfile(character.id, character);
@@ -268,6 +271,19 @@ async function makeTurn(session, history, raw, sceneBefore) {
       registerCharacter(`${affiliation.ownerName}の${affiliation.role}`, description, undefined, affiliation));
     return affiliatedDrafts.get(key);
   };
+  const newcomerDrafts = new Map();
+  const registerNewcomer = (name, description, participants) => {
+    const key = normalizeName(name);
+    if (key === normalizeName(session.protagonist) || hiddenName(name)) return;
+    const prior = Object.values(roster).find(character => normalizeName(character.name) === key);
+    if (prior) {
+      if (prior.storyId !== session.id || participants.includes(prior.id)) return;
+      portraitsToQueue.add(prior.id);
+      return prior.id;
+    }
+    if (!newcomerDrafts.has(key)) newcomerDrafts.set(key, registerCharacter(name, description, undefined, undefined, session.id));
+    return newcomerDrafts.get(key);
+  };
   const registeredAffiliates = new Set(Object.values(roster).filter(character => character.affiliation).map(character => character.name));
   const explicitAffiliates = await Promise.all(input.filter(block => block.kind === 'narration')
     .flatMap(block => block.text.split(/[。.!?！？\n]/u))
@@ -275,7 +291,10 @@ async function makeTurn(session, history, raw, sceneBefore) {
       const affiliation = affiliatedEntrance(text, roster);
       return affiliation ? [registerAffiliated(affiliation, text)] : [];
     }));
-  await Promise.all(newPeople.filter(name => !registeredAffiliates.has(name)).map(name => registerCharacter(name, detail)));
+  await Promise.all(newPeople.filter(name => !registeredAffiliates.has(name)).map(name => {
+    const previous = Object.values(roster).find(character => character.name === name);
+    return registerCharacter(name, detail, previous?.homePlace, undefined, previous?.storyId);
+  }));
   const { scene, addressed, departed } = prepareScene(sceneBefore, input, roster, session.protagonist);
   for (const id of new Set(explicitAffiliates)) {
     if (scene.participants.includes(id) && !addressed.includes(id)) addressed.push(id);
@@ -291,7 +310,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
     }
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
-        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, suggestedArrival, worldLore, registerAffiliated,
+        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, suggestedArrival, worldLore, registerAffiliated, registerNewcomer,
         portraitExpressions: id => Object.keys(images.forCharacter(id)),
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),

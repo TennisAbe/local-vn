@@ -349,6 +349,38 @@ test('生成結果に現れた配下は、所属を確定してそのターン�
   assert.equal(registration.mock.callCount(), 2);
 });
 
+test('文脈から見つけた未登録の人物は、定型句や所属がなくても登場できる', async t => {
+  const roster = { ...cast };
+  const scene = { ...opening, companion: null, participants: [] };
+  const inputs = [
+    { raw: '小さな子供が泣いていた', name: '泣いている子供', continuation: { kind: 'narration', text: '子供は濡れた袖で目をこすった。' } },
+    { raw: 'バスの隣の席で、眼鏡の女性が落とし物を拾ってくれた', name: '眼鏡の女性', continuation: { kind: 'speech', speaker: '@newcomer', text: 'これ、落とされましたよ。' } },
+  ];
+  const registerNewcomer = async (name, description) => {
+    const index = inputs.findIndex(item => item.name === name);
+    assert.equal(description, inputs[index].raw);
+    const id = 'guest' + index;
+    roster[id] = { name };
+    return id;
+  };
+  let index = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /名前・肩書・定型句がなくても/);
+    const { name, continuation } = inputs[index];
+    return completion({ entrance: { name, fromInput: true }, blocks: [continuation] });
+  });
+  for (; index < inputs.length; index++) {
+    const input = parseInput(inputs[index].raw);
+    const generated = await generateReply({ ...storySession, scene }, [], input,
+      { ...deepInfraConfig, cast: roster, registerNewcomer });
+    assert.deepEqual(input, [{ kind: 'narration', text: inputs[index].raw }]);
+    assert.deepEqual(generated.blocks[0], { ...input[0], arrival: 'guest' + index, playerAction: true });
+    if (index) assert.equal(generated.blocks[1].speaker, 'guest1');
+    else assert.equal(generated.blocks[1].kind, 'narration');
+  }
+});
+
 test('話者の指定を省略した返信も、設定に反する一人称なら受け付けない', async t => {
   const id = 'C900001';
   const config = { ...deepInfraConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ' } } } };

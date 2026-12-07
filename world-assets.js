@@ -167,8 +167,9 @@ export function createWorldAssets(db, generator, diagnosticsDirectory, portraitP
   return {
     ensure,
     async prepareCharacter(name, context) {
-      const { affiliation } = context;
-      const key = affiliation ? JSON.stringify([affiliation.ownerId, affiliation.role]) : name;
+      const { affiliation, storyId } = context;
+      const key = affiliation ? JSON.stringify([affiliation.ownerId, affiliation.role])
+        : storyId ? JSON.stringify(['story', storyId, nameKey(name)]) : name;
       const id = idFor('character', key);
       const row = get.get(id);
       if (row) return { character: asset(row) };
@@ -280,7 +281,7 @@ function portraitOptions(record, webui, templates, retry = false) {
   };
 }
 
-async function makeCharacter(name, { chat, place, detail, protagonist, homePlace, affiliation }) {
+async function makeCharacter(name, { chat, place, detail, protagonist, homePlace, affiliation, storyId }) {
   let profile = {};
   let appearance = '';
   if (chat?.apiKey) {
@@ -306,5 +307,6 @@ async function makeCharacter(name, { chat, place, detail, protagonist, homePlace
     appearance,
     ...(homePlace && { homePlace }),
     ...(affiliation && { affiliation }),
+    ...(storyId && { storyId }),
   };
 }
