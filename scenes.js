@@ -161,12 +161,21 @@ export function plannedSceneArrival(scene, turns, input, roster, departed) {
   if (quietScene(input)) return;
   const last = turns.at(-1);
   const text = input.map(part => part.text).join('\n').normalize('NFKC').toLowerCase();
+  const candidates = [];
   for (const [id, character] of Object.entries(roster)) {
     if (id === PROTAGONIST || scene.participants.includes(id) || departed?.has(id) || recentlyDeparted(last, scene, id)
       || (character.homePlace && character.homePlace !== scene.place)) continue;
     const triggers = characterProfile(character).arrivalTriggers.normalize('NFKC').toLowerCase().split(/[、,;\n]+/u);
-    const match = triggers.map(word => word.trim()).find(word => word && text.includes(word));
-    if (match) return { id, cue: 'がその場にやってきた。', reason: `話題の「${match}」に自然に関わる理由で登場する。` };
+    const match = triggers.map(word => word.trim()).filter(word => word && text.includes(word))
+      .sort((left, right) => right.length - left.length)[0];
+    if (match) candidates.push({ id, match, named: text.includes(character.name.normalize('NFKC').toLowerCase()) });
+  }
+  if (candidates.length) {
+    const rank = entry => Number(entry.named) * 1000 + entry.match.length;
+    candidates.sort((a, b) => rank(b) - rank(a));
+    const tied = candidates.filter(entry => rank(entry) === rank(candidates[0]));
+    const { id, match } = tied[turns.length % tied.length];
+    return { id, cue: 'がその場にやってきた。', reason: `話題の「${match}」に自然に関わる理由で登場する。` };
   }
   if (last?.scene?.place === scene.place || /(?:自室|寝室|私室|自宅)$/u.test(scene.place)) return;
   const role = localRole(scene.place);

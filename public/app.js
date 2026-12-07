@@ -812,7 +812,13 @@ const characterImages = createCharacterImageEditor(async (id, expression, image)
   return cast[id];
 });
 
-select('add-character').addEventListener('click', async () => {
+select('create-character-button').addEventListener('click', () => {
+  select('create-character-status').textContent = '';
+  select('create-character-dialog').showModal();
+});
+
+select('create-character-form').addEventListener('submit', async event => {
+  event.preventDefault();
   const name = select('new-character-name');
   const button = select('add-character');
   if (!name.value.trim()) { name.focus(); return; }
@@ -822,10 +828,12 @@ select('add-character').addEventListener('click', async () => {
     updateWorld(world);
     fillCharacterPicker(id);
     name.value = '';
+    select('create-character-dialog').close();
+    select('characters-dialog').showModal();
     await loadCharacter();
     select('character-status').textContent = 'キャラクターを追加しました。';
   } catch (error) {
-    select('character-status').textContent = error.message;
+    select('create-character-status').textContent = error.message;
   } finally {
     button.disabled = false;
   }

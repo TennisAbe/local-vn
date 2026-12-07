@@ -19,7 +19,6 @@
     </div>
     <div class="top-actions">
       <button type="button" id="model-button" class="model" aria-label="モデル選択"><span aria-hidden="true"></span><span id="model-label">モデル</span></button>
-      <button type="button" id="characters-button" disabled>キャラ設定</button>
       <button type="button" id="history-button" hidden>履歴</button>
     </div>
   </header>
@@ -33,6 +32,10 @@
       <div class="list-heading">
         <h1 id="list-title">シナリオ</h1>
         <button type="button" class="primary" id="create-button">＋ 新規シナリオ</button>
+      </div>
+      <div class="character-actions">
+        <button type="button" id="characters-button" disabled>キャラ設定</button>
+        <button type="button" id="create-character-button">＋ キャラを追加</button>
       </div>
       <div id="session-list" class="session-list"></div>
       <p id="list-status" role="status"></p>
@@ -115,6 +118,15 @@
     </form>
   </dialog>
 
+  <dialog id="create-character-dialog" aria-labelledby="create-character-title">
+    <form id="create-character-form">
+      <div class="dialog-heading"><h2 id="create-character-title">キャラを追加</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+      <label class="settings-label">名前<input id="new-character-name" required maxlength="40"></label>
+      <p id="create-character-status" class="settings-status" role="status"></p>
+      <div class="dialog-actions"><button id="add-character" type="submit" class="primary">追加</button></div>
+    </form>
+  </dialog>
+
   <dialog id="characters-dialog" aria-labelledby="characters-title">
     <form id="characters-form">
       <div class="dialog-heading"><h2 id="characters-title">キャラ設定</h2><button data-close type="button" aria-label="閉じる">×</button></div>
@@ -123,8 +135,6 @@
         <img id="profile-portrait" class="cast-portrait" alt="" hidden>
       </div>
       <div class="character-actions">
-        <label class="settings-label">追加するキャラ名<input id="new-character-name" maxlength="40"></label>
-        <button id="add-character" type="button">追加</button>
         <button id="character-visibility" type="button" hidden>キャラを削除</button>
       </div>
       <fieldset id="profile-fields" class="fields" disabled>

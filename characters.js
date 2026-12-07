@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { canonCharacters } from './character-canon.js';
 
 export const PROTAGONIST = 'protagonist';
 export const DEFAULT_COMPANION = 'shuka';
@@ -270,6 +271,12 @@ export async function loadCast(directory) {
       const address = [settings.voice, settings.relationship].join('\n')
         .match(/ミカド(?:のこと)?(?:を|は)\s*(?:「([^」\n]{1,30})」|([^\s、。]{1,24}?))と呼(?:ぶ|び|ん)/u);
       if (address) settings.address = address[1] ?? address[2];
+    }
+    const defaults = canonCharacters[ref];
+    if (defaults) {
+      const [address, titles] = defaults;
+      settings.address ||= address;
+      settings.arrivalTriggers ||= name + '、' + titles;
     }
     roster[id] = {
       name, world, ref, portrait: `/portraits/${ref}.png`,

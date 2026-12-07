@@ -15,12 +15,15 @@ import { createImageGenerator } from './local-diffusion.js';
 import { locationFor, locations, moveScene, plannedSceneArrival, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
+import { loadWorldLore } from './world-lore.js';
 import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from './world-assets.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const intimateDialogue = await loadIntimateDialogue(resolve(root, 'data/intimate-dialogue-collection.txt'));
 const intimateCount = [...intimateDialogue.values()].reduce((sum, section) => sum + section.lines.length, 0);
 if (intimateCount) console.log(`親密な場面の参考台詞を読み込みました（${intimateCount}件）。`);
+const worldLore = await loadWorldLore(resolve(root, 'data/settei.txt'));
+if (worldLore.length) console.log(`世界観資料を読み込みました（${worldLore.length}項目）。`);
 const portraits = resolve(root, 'data/portraits');
 const sourceCast = { ...await loadCast(portraits) };
 for (const block of intro) {
@@ -94,7 +97,10 @@ function mikadoEnabled() {
 }
 
 function withProfile(id, character) {
-  return { ...character, profile: { ...characterProfile(character), ...setting('character:' + id, {}) } };
+  const defaults = characterProfile(character);
+  const profile = { ...defaults, ...setting('character:' + id, {}) };
+  if (character.ref && !profile.address.trim()) profile.address = defaults.address;
+  return { ...character, profile };
 }
 for (const [id, name] of Object.entries(setting('character-library:custom', {}))) {
   sourceCast[id] = { name, world: '追加キャラクター' };
@@ -247,7 +253,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
     }
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
-        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, plannedArrival,
+        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, plannedArrival, worldLore,
         portraitExpressions: id => Object.keys(images.forCharacter(id)),
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),
@@ -304,7 +310,7 @@ async function characterSettings(req, res, id) {
     const next = Object.fromEntries(Object.entries(profileFields).map(([key, { label, max }]) => {
       const value = Object.hasOwn(profile, key) ? profile[key] : current[key];
       if (typeof value !== 'string' || value.length > max) throw new RequestError(400, `${label}は${max}文字以内で入力してください。`);
-      return [key, value.trim()];
+      return [key, value.trim() || (key === 'address' && character.ref ? source.address : '')];
     }));
     const overrides = Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== source[key]));
     putSetting.run('character:' + id, JSON.stringify(overrides));

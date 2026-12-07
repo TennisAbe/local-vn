@@ -7,6 +7,7 @@ import { ReplyFormatError, replyBlockLimit, resolveSpeaker, validateBlocks } fro
 import { sceneVisitors, sceneWithParticipants } from './scenes.js';
 import { recallStory, recentTurnCount } from './story-memory.js';
 import { commonStoryStyle, isIntimateScene, storyStyle } from './story-style.js';
+import { selectWorldLore } from './world-lore.js';
 
 export { validateBlocks } from './reply-blocks.js';
 
@@ -136,6 +137,7 @@ export async function generateReply(session, turns, input, config) {
     .map(id => [id, config.portraitExpressions?.(id) ?? []]).filter(([, variants]) => variants.length > 0));
   const actorList = participants.map(id => `${id}（${roster[id].name}）`).join('、') || 'なし';
   const entranceRule = visitors.length ? `新しい話者を加える場合のみ、${visitors.join('、')} のいずれかの ID で entrance を付けてください。` : 'entrance は省略してください。';
+  const lore = selectWorldLore(config.worldLore ?? [], scene, input, turns.at(-1)?.scene);
   const references = new Map();
   const profiles = [...participants].sort().map(id => {
     const character = roster[id];
@@ -168,6 +170,7 @@ export async function generateReply(session, turns, input, config) {
     ...(protagonistContext ? ['主人公のプロフィール:\n' + protagonistContext] : []),
     ...profiles.map(({ profile }) => profile),
     '舞台設定: ' + JSON.stringify({ title: session.title, protagonist, scene }),
+    ...(lore.length ? ['次は現在地や入力に関係する公式の世界設定です。事実関係に使い、会話で全文を読み上げないでください。' + JSON.stringify(lore)] : []),
     ...(!turns.length && session.intro?.[0]?.place ? ['プロローグ（すでに起きた出来事。前日の描写を繰り返さない）:\n'
       + session.intro.map(block => block.name ? `${block.name}「${block.text}」` : block.text).join('\n')] : []),
     ...(session.memoryNote ? ['この物語についてプレイヤーが記録した設定・出来事（物語の資料）: ' + JSON.stringify(session.memoryNote)] : []),

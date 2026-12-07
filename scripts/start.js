@@ -47,9 +47,10 @@ async function prepare() {
   if (!process.env.DEEPINFRA_API_KEY?.trim() && !process.env.CHUTES_API_KEY?.trim()) {
     console.log('会話を使う初回だけ .env.local に DeepInfra または Chutes の API キーを設定し、再起動してください。');
   }
-  const dialogue = 'intimate-dialogue-collection.txt';
-  await copyNew(join(root, dialogue), join(data, dialogue));
-  await copyNew(join(downloads, dialogue), join(data, dialogue));
+  for (const filename of ['intimate-dialogue-collection.txt', 'settei.txt']) {
+    await copyNew(join(root, filename), join(data, filename));
+    await copyNew(join(downloads, filename), join(data, filename));
+  }
 
   const folders = [root, downloads].filter((path, index, all) => all.indexOf(path) === index);
   const promptFiles = ['prompt.txt', 'negative.txt'];
