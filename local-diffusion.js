@@ -116,7 +116,7 @@ export function createImageGenerator(env, root) {
   if (provider === 'deepinfra') {
     const apiKey = env.DEEPINFRA_API_KEY?.trim();
     return {
-      provider, label: 'DeepInfra', generate: apiKey ? ({ prompt }) => requestImage({ apiKey, prompt }) : undefined,
+      provider, label: 'DeepInfra', generate: apiKey ? options => requestImage({ ...options, apiKey }) : undefined,
       setup: '.env.local に DEEPINFRA_API_KEY を設定し、NOCTALITH を再起動してください。',
     };
   }

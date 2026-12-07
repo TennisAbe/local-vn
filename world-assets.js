@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { characterProfile, entranceActor, entranceNames } from './characters.js';
 import { chatModel, parseChatAnswer, requestChat } from './chat.js';
@@ -64,8 +64,11 @@ export function createWorldAssets(db, generator, diagnosticsDirectory, portraitP
   const saveImageError = db.prepare("UPDATE world_assets SET record = json_set(record, '$.imageError', json(?)) WHERE id = ?");
   const saveBackgroundDetail = db.prepare("UPDATE world_assets SET record = json_set(record, '$.backgroundDetail', ?) WHERE id = ?");
   const imageFor = db.prepare('SELECT image, mime FROM world_assets WHERE id = ? AND mime IS NOT NULL');
+  const deleteCharacter = db.prepare("DELETE FROM world_assets WHERE id = ? AND kind = 'character'");
   const preparing = new Map();
+  const drafting = new Map();
   const imageJobs = new Map();
+  let diagnostics = Promise.resolve();
 
   function asset(row) {
     const { imagePrompt, appearance, imageVersion, portraitGeneration, ...record } = JSON.parse(row.record);
@@ -131,7 +134,10 @@ export function createWorldAssets(db, generator, diagnosticsDirectory, portraitP
       };
       console.warn(`${generator.label} の画像生成を完了できませんでした（${row.id}）`, JSON.stringify(failure));
       saveImageError.run(JSON.stringify(failure), row.id);
-      if (diagnosticsDirectory) await saveDiagnostics(diagnosticsDirectory, failure, original);
+      if (diagnosticsDirectory) {
+        diagnostics = diagnostics.catch(() => {}).then(() => saveDiagnostics(diagnosticsDirectory, failure, original));
+        await diagnostics;
+      }
     }
   }
 
@@ -160,6 +166,28 @@ export function createWorldAssets(db, generator, diagnosticsDirectory, portraitP
 
   return {
     ensure,
+    async prepareCharacter(name, context) {
+      const id = idFor('character', name);
+      const row = get.get(id);
+      if (row) return { character: asset(row) };
+      if (!drafting.has(id)) drafting.set(id, makeCharacter(normalize(name), context).finally(() => drafting.delete(id)));
+      const record = JSON.stringify(await drafting.get(id));
+      return { character: asset({ id, record }), draft: { id, record } };
+    },
+    commitCharacter({ id, record }) {
+      save.run(id, 'character', record);
+      return asset(get.get(id));
+    },
+    queuePortrait(id) {
+      const row = get.get(id);
+      if (row) queueImage(row);
+    },
+    deleteCharacter(id) {
+      return deleteCharacter.run(id).changes > 0;
+    },
+    isGenerating(id) {
+      return imageJobs.has(id);
+    },
     get(id) {
       const row = get.get(id);
       return row && asset(row);
@@ -190,7 +218,17 @@ async function saveDiagnostics(directory, failure, original) {
     await writeFile(join(directory, file), original.bytes);
     failure = { ...failure, rawImage: file };
   }
-  await appendFile(join(directory, 'image-errors.jsonl'), JSON.stringify(failure) + '\n');
+  const filename = join(directory, 'image-errors.jsonl');
+  const previous = await readFile(filename, 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  const lines = [...previous.trimEnd().split('\n').filter(Boolean).slice(-199), JSON.stringify(failure)];
+  await writeFile(filename + '.tmp', lines.join('\n') + '\n');
+  await rename(filename + '.tmp', filename);
+  const files = (await readdir(directory)).map(name => ({ name, time: name.match(/^n[a-f\d]{24}-(\d{4}-[\dTZ-]+)-rejected\.(?:png|jpg|webp)$/u)?.[1] }))
+    .filter(file => file.time).sort((a, b) => b.time.localeCompare(a.time));
+  await Promise.all(files.slice(20).map(({ name }) => rm(join(directory, name), { force: true })));
 }
 
 function backgroundPrompt({ name, backgroundDetail }) {
@@ -206,6 +244,7 @@ function backgroundPrompt({ name, backgroundDetail }) {
   const detail = backgroundDetail ? ` Use these requested visual details for this location: ${backgroundDetail}.` : '';
   return {
     prompt: `Background illustration of the named location “${name}”. ${description}${detail} Show the architecture and objects that belong to this specific destination. Use present-day surroundings for a modern location. Use a historical or fantasy style only when specified for this place. Vertical mobile composition at eye level, an empty environment, no characters, no interface, no lettering.`,
+    kind: 'background',
     negativePrompt: ['people, character, portrait, watermark, text, interface', excluded].filter(Boolean).join(', '),
   };
 }
@@ -233,6 +272,7 @@ function portraitOptions(record, webui, templates, retry = false) {
     };
   }
   return {
+    kind: 'portrait',
     prompt: `FULL-BODY visual novel standing sprite of one anime fantasy character, ${record.name}. Full figure from the top of the hair to the soles of both shoes, including both legs and both feet. Wide framing, zoomed out, standing upright with arms close to the body, facing forward at eye level. Leave visible empty margins above the head, on both sides and below the shoes. Figure fills about 85 percent of the image height. ${appearance} Use a flat, uniform bright green chroma-key background (#00FF00), including the area under the feet. Reserve bright screen green for the background. No close-up, green screen reflections, cast shadow, floor, scenery, letters or borders.`,
     negativePrompt: 'close-up, cropped head, cropped feet, bust, scenery, gradient background, cast shadow, green clothing, text, watermark',
   };

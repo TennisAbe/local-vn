@@ -9,15 +9,16 @@ export const deepInfraModels = [
   { id: 'moonshotai/Kimi-K2.6', name: 'Kimi K2.6', label: 'Kimi', thinking: true, note: '長い文脈や複数の条件に対応する比較候補。出力単価は高め。', input: 0.75, output: 3.5 },
 ];
 
-export async function requestImage({ apiKey, prompt }) {
+export async function requestImage({ apiKey, prompt, negativePrompt, kind }) {
   const signal = AbortSignal.timeout(90000);
   const response = await fetchImageResponse('https://api.deepinfra.com/v1/openai/images/generations', {
     method: 'POST', signal,
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: 'black-forest-labs/FLUX-1.1-pro',
-      prompt,
-      size: '1024x1024',
+      // FLUX guidance is expressed in the prompt for this endpoint.
+      prompt: negativePrompt ? `${prompt}\nKeep these elements out of the image: ${negativePrompt}.` : prompt,
+      size: kind === 'portrait' ? '832x1216' : '768x1024',
       n: 1,
       response_format: 'b64_json',
     }),

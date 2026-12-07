@@ -30,10 +30,10 @@ export function parseInput(raw) {
   const append = (kind, text) => {
     if (kind === 'speech' && !/[。.!?！？\n]/u.test(text.trim().replace(/[。.!！]+$/u, ''))
       && entranceName(text.replace(/[。.!！\s]+$/u, ''))) kind = 'narration';
-    if (text.trim()) segments.push({ kind, text, ...(kind === 'speech' && { speaker: 'protagonist' }) });
+    if (text.trim()) segments.push({ kind, text: text.replace(/\\\*/gu, '*'), ...(kind === 'speech' && { speaker: 'protagonist' }) });
   };
   // A double delimiter opens only if a closing double delimiter follows the action.
-  for (const match of raw.matchAll(/\*\*([^*]+)\*\*|\*\*|\*([^*]+)\*/g)) {
+  for (const match of raw.matchAll(/「[^」]*」|『[^』]*』|(?<!\\)\*\*((?:\\\*|[^*])+)(?<!\\)\*\*|(?<!\\)\*\*|(?<!\\)\*((?:\\\*|[^*])+)(?<!\\)\*/gu)) {
     const action = match[1] ?? match[2];
     if (action === undefined) continue;
     append('speech', raw.slice(position, match.index));

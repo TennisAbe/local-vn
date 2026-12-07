@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cast, dialogueCheck } from '../characters.js';
+import { chatProviders, requestChat } from '../chat.js';
 import { dialogueExamplesFor, selectDialogueExamples } from '../dialogue-examples.js';
 import { locationFor, locations, prepareScene, resumeScene } from '../scenes.js';
 import { speakersOnStage } from '../public/stage-portraits.js';
 import { generateReply, opening, parseInput, validateBlocks } from '../story.js';
 
 test('自由入力を順番に分類し、閉じていない記号を保持する', () => {
+  assert.deepEqual(parseInput(String.raw`「*印*」と \*星\* の話。*机を指す*`), [
+    { kind: 'speech', speaker: 'protagonist', text: '「*印*」と *星* の話。' },
+    { kind: 'narration', text: '机を指す' },
+  ]);
   assert.deepEqual(parseInput('おはよう。*窓へ歩く**振り返る*待って*'), [
     { kind: 'speech', speaker: 'protagonist', text: 'おはよう。' },
     { kind: 'narration', text: '窓へ歩く' },
@@ -26,6 +31,17 @@ test('自由入力を順番に分類し、閉じていない記号を保持す�
     { kind: 'speech', speaker: 'protagonist', text: '空の**はそのまま' },
   ]);
   assert.deepEqual(parseInput(' * * '), []);
+});
+
+test('429と5xxのみ再試行し、無効なキーや長い待機指示は即座に返す', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => responses.shift());
+  const options = { provider: chatProviders.deepinfra, apiKey: 'test-only', model: 'deepseek-ai/DeepSeek-V4.1-Flash', messages: [] };
+  const responses = [new Response(null, { status: 429 }), new Response(null, { status: 503 }), Response.json({ success: true })];
+  assert.deepEqual(await requestChat(options), { success: true });
+  responses.push(new Response(null, { status: 401 }), new Response(null, { status: 429, headers: { 'Retry-After': '120' } }));
+  await assert.rejects(requestChat(options), /API キーが無効/);
+  await assert.rejects(requestChat(options), /利用制限/);
+  assert.equal(fetch.mock.callCount(), 5);
 });
 
 test('モデルから主人公の台詞・不明な話者・空の返信を受け入れない', () => {

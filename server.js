@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile, mkdir, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
@@ -13,12 +13,20 @@ import intro from './intro.json' with { type: 'json' };
 import { loadIntimateDialogue } from './intimate-dialogue.js';
 import { createImageGenerator } from './local-diffusion.js';
 import { locationFor, locations, moveScene, plannedSceneArrival, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
+import { createSessionStorage } from './session-storage.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
 import { loadWorldLore } from './world-lore.js';
 import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from './world-assets.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+const host = process.env.HOST || '127.0.0.1';
+const password = process.env.NOCTALITH_PASSWORD;
+if (!['127.0.0.1', '::1'].includes(host) && !password) {
+  throw new Error('ループバック以外で起動するには .env.local に NOCTALITH_PASSWORD を設定してください。');
+}
+const digest = text => createHash('sha256').update(text).digest();
+const expectedLogin = password ? digest('noctalith:' + password) : undefined;
 const intimateDialogue = await loadIntimateDialogue(resolve(root, 'data/intimate-dialogue-collection.txt'));
 const intimateCount = [...intimateDialogue.values()].reduce((sum, section) => sum + section.lines.length, 0);
 if (intimateCount) console.log(`親密な場面の参考台詞を読み込みました（${intimateCount}件）。`);
@@ -58,18 +66,16 @@ const portraitPrompts = imageGenerator.provider === 'webui' ? await loadPortrait
 const assets = createWorldAssets(db, imageGenerator, resolve(dirname(dbPath), 'image-diagnostics'), portraitPrompts);
 for (const character of assets.list('character')) sourceCast[character.id] = character;
 
-const get = db.prepare('SELECT * FROM sessions WHERE id = ?');
-const insert = db.prepare('INSERT OR IGNORE INTO sessions (id, state) VALUES (?, ?)');
-const update = db.prepare('UPDATE sessions SET state = ?, revision = revision + 1 WHERE id = ? AND revision = ?');
-const list = db.prepare('SELECT * FROM sessions');
+const sessions = createSessionStorage(db);
 const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+const removeCharacterSettings = db.prepare('DELETE FROM settings WHERE key IN (?, ?)');
+const removeCharacterImages = db.prepare('DELETE FROM character_images WHERE id = ?');
 const putModelSettings = db.prepare(`
   INSERT INTO settings (key, value) VALUES ('chat:provider', ?), (?, ?), (?, ?), ('deepinfra:mikado', ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `);
 const generating = new Set();
-const pending = new Map();
 
 function setting(key, fallback) {
   const row = getSetting.get(key);
@@ -136,25 +142,33 @@ class RequestError extends Error {
 }
 
 function load(row) {
-  const session = JSON.parse(row.state);
+  const session = { ...JSON.parse(row.state), turns: sessions.turns(row.id) };
   return { ...session, scene: resumeScene(session, activeCast()), revision: row.revision };
 }
 
-function store(previous, next, touch = true) {
+function store(previous, next, { touch = true, turn, drafts = [], portraitIds = [], retainCandidate = false } = {}) {
   const { revision, ...state } = next;
   if (touch) state.updatedAt = new Date().toISOString();
-  if (!update.run(JSON.stringify(state), state.id, previous.revision).changes) {
+  const characters = [];
+  if (!sessions.save(state, previous.revision, { turn, retainCandidate, beforeCommit: () => {
+    for (const draft of drafts) characters.push(assets.commitCharacter(draft));
+  } })) {
     throw new RequestError(409, '別の操作で進行が更新されました。シナリオを開き直してください。');
   }
+  for (const character of characters) {
+    sourceCast[character.id] = character;
+    cast[character.id] = withProfile(character.id, character);
+  }
+  for (const id of portraitIds) assets.queuePortrait(id);
   return { ...state, revision: previous.revision + 1 };
 }
 
 function seedPrologue() {
-  const row = get.get('dawn');
+  const row = sessions.get('dawn');
   const scene = { ...opening, place: 'ミカドの自室', time: '朝', companion: null, participants: [] };
   const prologue = id => newSession(id, 'オルタパレスの翌朝', cast.protagonist.name, scene, intro);
   if (!row) {
-    insert.run('dawn', JSON.stringify(prologue('dawn')));
+    sessions.insert(prologue('dawn'));
     return;
   }
   const session = load(row);
@@ -162,7 +176,7 @@ function seedPrologue() {
   if (!session.turns.length && !session.awaitingReply && session.scene.place === opening.place && session.cursor === 0) {
     store(session, prologue('dawn'));
   } else {
-    insert.run('palace', JSON.stringify(prologue('palace')));
+    sessions.insert(prologue('palace'));
   }
 }
 seedPrologue();
@@ -234,16 +248,19 @@ async function makeTurn(session, history, raw, sceneBefore) {
   const hiddenName = name => [...hidden].some(id => cast[id]?.name === name);
   const newPeople = newCharacterNames(input, cast, session.protagonist, tentative.scene.place)
     .filter(name => !hiddenName(name));
+  const roster = activeCast();
+  const drafts = new Map();
+  const portraitsToQueue = new Set();
   const registerCharacter = async (name, description, homePlace) => {
-    const character = await assets.ensure('character', name, {
-      chat, place: tentative.scene.place, protagonist: session.protagonist, detail: description, homePlace, deferImage: true,
+    const { character, draft } = await assets.prepareCharacter(name, {
+      chat, place: tentative.scene.place, protagonist: session.protagonist, detail: description, homePlace,
     });
-    sourceCast[character.id] = character;
-    cast[character.id] = withProfile(character.id, character);
+    roster[character.id] = withProfile(character.id, character);
+    if (draft) drafts.set(character.id, draft);
+    portraitsToQueue.add(character.id);
     return character.id;
   };
   await Promise.all(newPeople.map(name => registerCharacter(name, detail)));
-  const roster = activeCast();
   const { scene, addressed, departed } = prepareScene(sceneBefore, input, roster, session.protagonist);
   const playerAdded = addressed.length || scene.participants.some(id => !sceneBefore.participants.includes(id));
   const plan = !playerAdded && plannedSceneArrival(scene, history, input, roster, departed);
@@ -252,7 +269,6 @@ async function makeTurn(session, history, raw, sceneBefore) {
     let suggestedArrival;
     if (plan && (plan.id || !hiddenName(plan.name))) {
       const id = plan.id ?? await registerCharacter(plan.name, plan.reason, scene.place);
-      roster[id] = cast[id];
       suggestedArrival = { id, reason: plan.reason };
     }
     const [generated, place] = await Promise.all([
@@ -274,7 +290,12 @@ async function makeTurn(session, history, raw, sceneBefore) {
     scene.companion ??= arrival;
   }
   if (option.custom) delete reply.thinking;
-  return { raw, input, ...reply, provider: provider.id, scene, sceneBefore, createdAt: new Date().toISOString() };
+  const included = id => scene.participants.includes(id);
+  return {
+    turn: { raw, input, ...reply, provider: provider.id, scene, sceneBefore, createdAt: new Date().toISOString() },
+    drafts: [...drafts.values()].filter(draft => included(draft.id)),
+    portraitIds: [...portraitsToQueue].filter(included),
+  };
 }
 
 async function modelsSettings(req, res) {
@@ -356,12 +377,21 @@ function worldCatalogue() {
     imageGenerationConfigured: Boolean(imageGenerator.generate), imageGenerationSetup: imageGenerator.setup };
 }
 
-function sendSession(res, status, session) {
-  return json(res, status, { ...session, world: worldCatalogue() });
+function sendSession(res, status, session, restoreCandidate = false) {
+  const candidate = restoreCandidate && sessions.candidate(session.id, session.revision);
+  return json(res, status, { ...session, world: worldCatalogue(),
+    ...(candidate && { candidate: { token: candidate.token, turn: candidate.turn } }) });
 }
 
 const server = createServer(async (req, res) => {
   try {
+    if (expectedLogin) {
+      const credentials = req.headers.authorization?.match(/^Basic ([A-Za-z0-9+/]+={0,2})$/i)?.[1];
+      if (!credentials || !timingSafeEqual(expectedLogin, digest(Buffer.from(credentials, 'base64')))) {
+        res.setHeader('WWW-Authenticate', 'Basic realm="NOCTALITH", charset="UTF-8"');
+        return json(res, 401, { error: 'NOCTALITH にログインしてください。' });
+      }
+    }
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/api/settings/models') return await modelsSettings(req, res);
     if (req.method === 'GET' && path === '/api/world') return json(res, 200, worldCatalogue());
@@ -404,7 +434,26 @@ const server = createServer(async (req, res) => {
       putSetting.run('character-library:hidden', JSON.stringify([...next]));
       if (value) hidden.add(id);
       else hidden.delete(id);
-      pending.clear();
+      sessions.clearCandidates();
+      return json(res, 200, worldCatalogue());
+    }
+    const permanentDelete = path.match(/^\/api\/characters\/(n[a-f0-9]{24})\/permanent-delete$/u);
+    if (permanentDelete && req.method === 'POST') {
+      const id = permanentDelete[1];
+      const { confirmation } = await body(req);
+      if (!cast[id]?.generated) throw new RequestError(404, '生成キャラクターが見つかりません。');
+      if (confirmation !== cast[id].name) throw new RequestError(400, '削除するキャラ名を確認してください。');
+      if (generating.size || assets.isGenerating(id)) throw new RequestError(409, '生成が終わってから削除してください。');
+      sessions.transaction(() => {
+        assets.deleteCharacter(id);
+        removeCharacterSettings.run('character:' + id, 'portrait-scale:' + id);
+        removeCharacterImages.run(id);
+        putSetting.run('character-library:hidden', JSON.stringify([...hidden].filter(value => value !== id)));
+        sessions.clearCandidates();
+      });
+      hidden.delete(id);
+      delete cast[id];
+      delete sourceCast[id];
       return json(res, 200, worldCatalogue());
     }
     const portraitScale = path.match(/^\/api\/characters\/([a-zA-Z0-9]+)\/portrait-scale$/u);
@@ -471,29 +520,28 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/sessions') {
       if (req.method === 'GET') {
-        const sessions = list.all().map(row => {
-          const { id, title, protagonist, scene, updatedAt } = load(row);
+        const entries = sessions.list().map(({ id, title, protagonist, scene, updatedAt }) => {
           return { id, title, protagonist, scene, updatedAt };
         }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         const provider = activeProvider();
-        return json(res, 200, { sessions, model: modelName(provider), provider: provider.id,
+        return json(res, 200, { sessions: entries, model: modelName(provider), provider: provider.id,
           configured: Boolean(apiKeys[provider.id]), ...worldCatalogue() });
       }
       if (req.method === 'POST') {
         const data = await body(req);
         const session = newSession(randomUUID(), field(data.title, 'タイトル'), field(data.protagonist, '主人公'), sceneFrom(data.scene));
         session.scene.place = (await placeAsset(session.scene.place)).name;
-        insert.run(session.id, JSON.stringify(session));
+        sessions.insert(session);
         return json(res, 201, { ...session, revision: 0 });
       }
     }
-    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|cursor|location|memory))?$/);
+    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|discard|cursor|location|memory))?$/);
     if (!match) throw new RequestError(404, '指定されたページが見つかりません。');
     const [, id, action] = match;
-    const row = get.get(id);
+    const row = sessions.get(id);
     if (!row) throw new RequestError(404, 'シナリオが見つかりません。');
     const session = load(row);
-    if (req.method === 'GET' && !action) return sendSession(res, 200, session);
+    if (req.method === 'GET' && !action) return sendSession(res, 200, session, true);
     if (req.method !== 'POST' || !action) throw new RequestError(405, 'この操作は利用できません。');
     const data = await body(req);
     if (generating.has(id) || data.revision !== session.revision) {
@@ -502,12 +550,16 @@ const server = createServer(async (req, res) => {
     const { turns } = session;
     const previous = turns.at(-1);
 
+    if (action === 'discard') {
+      const candidate = sessions.candidate(id, session.revision);
+      if (candidate?.token === data.token) sessions.discardCandidate(id);
+      return json(res, 200, { discarded: true });
+    }
     if (action === 'memory') {
       if (typeof data.note !== 'string' || data.note.length > memoryNoteLimit) {
         throw new RequestError(400, `記憶メモは${memoryNoteLimit}文字以内で入力してください。`);
       }
       const saved = store(session, { ...session, memoryNote: data.note.trim() });
-      pending.delete(id);
       return sendSession(res, 200, saved);
     }
     if (action === 'cursor') {
@@ -515,7 +567,7 @@ const server = createServer(async (req, res) => {
       if (!Number.isInteger(data.cursor) || data.cursor < 0 || data.cursor >= count) {
         throw new RequestError(400, '発言の位置が不正です。');
       }
-      return json(res, 200, store(session, { ...session, cursor: data.cursor }, false));
+      return json(res, 200, store(session, { ...session, cursor: data.cursor }, { touch: false, retainCandidate: true }));
     }
     if (action === 'location') {
       const name = field(data.place, '場所');
@@ -533,19 +585,17 @@ const server = createServer(async (req, res) => {
         const location = await placeAsset(name, { detail, regenerate });
         if (location.name === session.scene.place) return sendSession(res, 200, session);
         const moved = store(session, { ...session, scene: moveScene(session.scene, location.name, activeCast()), cursor: 0, awaitingReply: true });
-        pending.delete(id);
         return sendSession(res, 200, moved);
       } finally {
         generating.delete(id);
       }
     }
     if (action === 'accept') {
-      const candidate = pending.get(id);
-      if (!candidate || candidate.token !== data.token || candidate.revision !== session.revision) {
+      const candidate = sessions.candidate(id, session.revision);
+      if (!candidate || candidate.token !== data.token) {
         throw new RequestError(409, 'もう一度再生成して、採用する返信を選んでください。');
       }
-      const saved = store(session, { ...session, turns: [...turns.slice(0, -1), candidate.turn], scene: candidate.turn.scene, cursor: 0, awaitingReply: false });
-      pending.delete(id);
+      const saved = store(session, { ...session, turns: [...turns.slice(0, -1), candidate.turn], scene: candidate.turn.scene, cursor: 0, awaitingReply: false }, candidate);
       return sendSession(res, 200, saved);
     }
 
@@ -553,16 +603,16 @@ const server = createServer(async (req, res) => {
     try {
       if (action === 'turns') {
         field(data.raw, '入力', 1000);
-        const turn = await makeTurn(session, turns, data.raw, session.scene);
-        const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0, awaitingReply: false });
-        pending.delete(id);
+        const result = await makeTurn(session, turns, data.raw, session.scene);
+        const { turn } = result;
+        const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0, awaitingReply: false }, result);
         return sendSession(res, 201, saved);
       }
       if (!previous || session.awaitingReply) throw new RequestError(400, '再生成できる返信がありません。');
-      const turn = await makeTurn(session, turns.slice(0, -1), previous.raw, previous.sceneBefore ?? session.scene);
+      const result = await makeTurn(session, turns.slice(0, -1), previous.raw, previous.sceneBefore ?? session.scene);
       const token = randomUUID();
-      pending.set(id, { token, turn, revision: session.revision });
-      return json(res, 200, { token, turn, world: worldCatalogue() });
+      sessions.saveCandidate(id, session.revision, { token, ...result });
+      return json(res, 200, { token, turn: result.turn, world: worldCatalogue() });
     } finally {
       generating.delete(id);
     }
@@ -574,7 +624,6 @@ const server = createServer(async (req, res) => {
 });
 
 const port = Number(process.env.PORT || 3000);
-const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {
   console.log(`NOCTALITH listening on ${host}:${server.address().port}`);
   if (imageGenerator.generate) console.log(`画像生成先 ${imageGenerator.label}`);

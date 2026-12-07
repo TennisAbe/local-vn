@@ -1,4 +1,5 @@
 import { deepInfraModels } from './deepinfra.js';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const chutesModels = [
   { id: 'dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE', name: 'DeepSeek V4.1 Flash UNCENSORED', label: 'Flash UC', thinking: true,
@@ -52,7 +53,7 @@ export async function requestChat({ provider, apiKey, model, thinking, messages,
   const template = chatTemplate(option, thinking);
   let response;
   try {
-    response = await fetch(endpoint, {
+    const options = {
       method: 'POST',
       redirect: 'error',
       headers: {
@@ -70,9 +71,18 @@ export async function requestChat({ provider, apiKey, model, thinking, messages,
         max_tokens: maxTokens,
         ...(!thinking ? { temperature: 0.8 } : {}),
       }),
-    });
+    };
+    for (let attempt = 0; ; attempt++) {
+      response = await fetch(endpoint, options);
+      if (attempt === 2 || (response.status !== 429 && (response.status < 500 || response.status > 599))) break;
+      const retryAfter = response.headers.get('Retry-After');
+      const retryMs = retryAfter == null ? NaN : /^\d+$/u.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+      if (retryMs > 10_000) break;
+      await response.body?.cancel();
+      await delay(Math.max(250 * 2 ** attempt, retryMs || 0), undefined, { signal });
+    }
   } catch {
-    if (signal.aborted) throw new Error(`${name} の返信がタイムアウトしました。`);
+    if (signal?.aborted) throw new Error(`${name} の返信がタイムアウトしました。`);
     throw new Error(`${name} API に接続できませんでした。インターネット接続を確認してください。`);
   }
 
@@ -90,7 +100,7 @@ export async function requestChat({ provider, apiKey, model, thinking, messages,
   try {
     return await response.json();
   } catch {
-    if (signal.aborted) throw new Error(`${name} の返信がタイムアウトしました。`);
+    if (signal?.aborted) throw new Error(`${name} の返信がタイムアウトしました。`);
     throw new Error(`${name} API の応答を読み取れませんでした。`);
   }
 }

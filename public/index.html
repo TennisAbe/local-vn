@@ -136,6 +136,7 @@
       </div>
       <div class="character-actions">
         <button id="character-visibility" type="button" hidden>キャラを削除</button>
+        <button id="character-permanent-delete" type="button" hidden>生成キャラを完全に削除</button>
       </div>
       <fieldset id="profile-fields" class="fields" disabled>
         <label>一人称<input name="pronoun" maxlength="40"></label>
@@ -228,7 +229,7 @@
     <div id="candidate-content"></div>
     <p class="dialog-error" role="status"></p>
     <div class="dialog-actions">
-      <button type="button" data-close>キャンセル</button>
+      <button type="button" id="discard-candidate">元の返信を維持</button>
       <button type="button" id="accept" class="primary">この返信を採用</button>
     </div>
   </dialog>

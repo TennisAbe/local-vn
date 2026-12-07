@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -225,9 +225,10 @@ test('同時に同じ場所を生成しても一度だけ課金 API を呼び、
     assert.equal(url, 'https://api.deepinfra.com/v1/openai/images/generations');
     const { prompt, ...settings } = JSON.parse(request.body);
     assert.match(prompt, /星降る庭/u);
+    assert.match(prompt, /Keep these elements out of the image: people/u);
     assert.deepEqual(settings, {
       model: 'black-forest-labs/FLUX-1.1-pro',
-      size: '1024x1024', n: 1, response_format: 'b64_json',
+      size: '768x1024', n: 1, response_format: 'b64_json',
     });
     return Response.json({ data: [{ b64_json: png }] });
   });
@@ -242,10 +243,13 @@ test('同時に同じ場所を生成しても一度だけ課金 API を呼び、
 });
 
 test('画像生成の422では、入力値を出さずに検証項目を案内する', async t => {
-  t.mock.method(globalThis, 'fetch', async () => Response.json({
-    detail: [{ loc: ['body', 'size'], input: 'private-text' }, { loc: ['body', 'something-else'] }],
-  }, { status: 422 }));
-  await assert.rejects(requestImage({ apiKey: 'test-only', prompt: 'test prompt' }), {
+  t.mock.method(globalThis, 'fetch', async (_url, request) => {
+    assert.equal(JSON.parse(request.body).size, '832x1216');
+    return Response.json({
+      detail: [{ loc: ['body', 'size'], input: 'private-text' }, { loc: ['body', 'something-else'] }],
+    }, { status: 422 });
+  });
+  await assert.rejects(requestImage({ apiKey: 'test-only', prompt: 'test prompt', kind: 'portrait' }), {
     message: 'DeepInfra の画像生成に失敗しました（HTTP 422）。 検証項目 size',
   });
 });
@@ -255,6 +259,11 @@ test('透過できなかった原因と判定前の画像を残し、再起動�
   const directory = await mkdtemp(join(tmpdir(), 'noctalith-diagnostics-'));
   t.after(() => db.close());
   t.after(() => rm(directory, { recursive: true, force: true }));
+  const history = Array.from({ length: 200 }, (_, index) => JSON.stringify({ index })).join('\n');
+  await writeFile(join(directory, 'image-errors.jsonl'), history + '\n');
+  await Promise.all(Array.from({ length: 21 }, (_, index) =>
+    writeFile(join(directory, `n${'a'.repeat(24)}-2020-01-01T00-00-${String(index).padStart(2, '0')}-000Z-rejected.png`), 'old')));
+  await writeFile(join(directory, 'keep.png'), 'other');
   const bytes = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: 'white' } }).png().toBuffer();
   const generator = { provider: 'webui', label: 'WebUI', generate: async () => ({ bytes, mime: 'image/png' }) };
   const assets = createWorldAssets(db, generator, directory);
@@ -264,7 +273,12 @@ test('透過できなかった原因と判定前の画像を残し、再起動�
   assert.deepEqual(failed.imageError.details.failedChecks, ['PORTRAIT_BACKGROUND', 'PORTRAIT_TOO_WIDE', 'PORTRAIT_EDGE']);
   assert.equal(failed.imageError.details.requiredMargin, 8);
   assert.deepEqual(failed.imageError.details.attempts.map(attempt => attempt.code), ['PORTRAIT_BACKGROUND', 'PORTRAIT_BACKGROUND']);
-  const log = JSON.parse(await readFile(join(directory, 'image-errors.jsonl'), 'utf8'));
+  const lines = (await readFile(join(directory, 'image-errors.jsonl'), 'utf8')).trim().split('\n');
+  const log = JSON.parse(lines.at(-1));
+  assert.equal(lines.length, 200);
+  assert.equal(JSON.parse(lines[0]).index, 1);
+  assert.equal((await readdir(directory)).filter(name => name.endsWith('-rejected.png')).length, 20);
+  assert.equal(await readFile(join(directory, 'keep.png'), 'utf8'), 'other');
   assert.equal(log.id, failed.id);
   assert.deepEqual(await readFile(join(directory, log.rawImage)), bytes);
   assert.equal(createWorldAssets(db, generator, directory).get(failed.id).imageStatus, 'failed');

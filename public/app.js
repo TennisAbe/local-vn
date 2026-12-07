@@ -94,6 +94,11 @@ function speakerName(id) {
   return id === 'protagonist' ? session.protagonist : cast[id]?.name;
 }
 
+function turnSpeakerName(turn, id) {
+  return speakerName(id) || turn?.characterVoices?.find(voice => voice.id === id)?.name
+    || (turn?.characterVoice?.id === id ? turn.characterVoice.name : '');
+}
+
 const preparedPortraits = new Map();
 
 function preloadPortrait(path) {
@@ -326,7 +331,7 @@ function render(changedLine = true) {
   const items = blocks();
   const block = items[session.cursor];
   select('novel-title').textContent = session.title;
-  const speaker = block?.kind === 'speech' ? speakerName(block.speaker) || block.name : '';
+  const speaker = block?.kind === 'speech' ? turnSpeakerName(session.turns.at(-1), block.speaker) || block.name : '';
   select('speaker').textContent = speaker || '';
   select('speaker').hidden = !speaker;
   renderSceneArtwork(items);
@@ -378,6 +383,7 @@ async function showList(ticket) {
 
 async function route() {
   const ticket = ++navigation;
+  candidateDialog.close();
   const id = location.hash.slice(1);
   try {
     select('list-status').textContent = '';
@@ -394,6 +400,7 @@ async function route() {
     notice.textContent = '';
     setPlaying(true);
     render();
+    if (next.candidate) showCandidate(next.candidate);
     scrollTo(0, 0);
   } catch (error) {
     if (ticket !== navigation) return;
@@ -421,10 +428,10 @@ async function perform(work, { message = '', status = notice } = {}) {
   }
 }
 
-function historyBlock(block) {
+function historyBlock(block, turn) {
   const line = element('p', block.text, 'history-line');
   if (block.kind === 'speech') {
-    line.prepend(element('strong', speakerName(block.speaker) || block.name || '不明'));
+    line.prepend(element('strong', turnSpeakerName(turn, block.speaker) || block.name || '不明'));
   } else {
     line.classList.add('narration');
   }
@@ -560,12 +567,13 @@ select('history-button').addEventListener('click', () => {
     if (turn.model !== 'デモ応答') entry.append(turnVoice(turn));
     const player = turn.blocks.filter(block => block.playerAction || block.playerInput);
     const input = player.some(block => block.playerInput) ? player : turn.input;
-    entry.append(...input.map(historyBlock), ...turn.blocks.filter(block => !block.playerAction && !block.playerInput).map(historyBlock));
+    const writeBlock = block => historyBlock(block, turn);
+    entry.append(...input.map(writeBlock), ...turn.blocks.filter(block => !block.playerAction && !block.playerInput).map(writeBlock));
     return entry;
   });
   if (session.intro.length) {
     const entry = element('section', '', 'history-entry');
-    entry.append(element('h3', 'プロローグ'), ...session.intro.map(historyBlock));
+    entry.append(element('h3', 'プロローグ'), ...session.intro.map(block => historyBlock(block)));
     entries.unshift(entry);
   }
   select('history-content').replaceChildren(...(entries.length ? entries : [element('p', 'まだ会話がありません。')]));
@@ -610,16 +618,20 @@ createForm.addEventListener('submit', async event => {
   }
 });
 
+function showCandidate(result) {
+  candidate = result;
+  candidateDialog.querySelector('.dialog-error').textContent = '';
+  const content = select('candidate-content');
+  content.replaceChildren(...candidate.turn.blocks.map(block => historyBlock(block, candidate.turn)));
+  if (candidate.turn.characterVoice || candidate.turn.characterVoices) content.prepend(turnVoice(candidate.turn));
+  candidateDialog.showModal();
+}
+
 select('regenerate').addEventListener('click', () => perform(async (active, post) => {
   const result = await post('regenerate', {});
   if (session !== active) return;
   updateWorld(result.world);
-  candidate = result;
-  candidateDialog.querySelector('.dialog-error').textContent = '';
-  const content = select('candidate-content');
-  content.replaceChildren(...candidate.turn.blocks.map(historyBlock));
-  if (candidate.turn.characterVoice || candidate.turn.characterVoices) content.prepend(turnVoice(candidate.turn));
-  candidateDialog.showModal();
+  showCandidate(result);
 }, { message: '返信を再生成中…' }));
 
 select('accept').addEventListener('click', () => perform(async (active, post) => {
@@ -628,6 +640,11 @@ select('accept').addEventListener('click', () => perform(async (active, post) =>
   showSession(saved);
   candidateDialog.close();
   render();
+}, { status: candidateDialog.querySelector('.dialog-error') }));
+
+select('discard-candidate').addEventListener('click', () => perform(async (active, post) => {
+  await post('discard', { token: candidate.token });
+  if (session === active) candidateDialog.close();
 }, { status: candidateDialog.querySelector('.dialog-error') }));
 
 function selectedModelProvider() {
@@ -793,7 +810,8 @@ async function loadCharacter() {
   renderProfilePortrait();
   characterImages.setCharacter(id, cast[id], expressionLabels);
   select('character-visibility').hidden = id === 'protagonist';
-  select('character-visibility').textContent = cast[id]?.hidden ? '復元' : 'キャラを削除';
+  select('character-visibility').textContent = cast[id]?.hidden ? '復元' : '非表示にする';
+  select('character-permanent-delete').hidden = !cast[id]?.generated;
   status.textContent = '設定を読み込み中…';
   try {
     const { profile, dialogueExamples } = await request('/api/characters/' + encodeURIComponent(id));
@@ -866,6 +884,23 @@ select('character-visibility').addEventListener('click', async () => {
     if (session) renderSceneArtwork();
     await loadCharacter();
     select('character-status').textContent = value ? 'キャラクターを削除しました。' : 'キャラクターを復元しました。';
+  } catch (error) {
+    select('character-status').textContent = error.message;
+  } finally { button.disabled = false; }
+});
+
+select('character-permanent-delete').addEventListener('click', async event => {
+  const id = characterPicker.value;
+  const name = cast[id]?.name;
+  if (!name || !confirm(`「${name}」のプロフィールと立ち絵を完全に削除しますか？ 過去の会話は残ります。`)) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    updateWorld(await request('/api/characters/' + id + '/permanent-delete', { confirmation: name }));
+    fillCharacterPicker('shuka');
+    if (session) renderSceneArtwork();
+    await loadCharacter();
+    select('character-status').textContent = '生成キャラを完全に削除しました。';
   } catch (error) {
     select('character-status').textContent = error.message;
   } finally { button.disabled = false; }
