@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -45,7 +45,14 @@ db.exec(`
     value TEXT NOT NULL
   );
 `);
-const images = createCharacterImages(db, await loadExpressionFiles(resolve(root, 'data/expression-portraits')));
+const expressionFiles = await loadExpressionFiles(resolve(root, 'data/expression-portraits'));
+// Homura's original standing pose is the default; keep the pack's other expressions.
+const homuraPortrait = resolve(portraits, 'C000129.png');
+const homuraPortraitInfo = await stat(homuraPortrait, { throwIfNoEntry: false });
+if (homuraPortraitInfo?.isFile()) {
+  expressionFiles.set('C000129/neutral', { filename: homuraPortrait, version: Math.trunc(homuraPortraitInfo.mtimeMs) });
+}
+const images = createCharacterImages(db, expressionFiles);
 const imageGenerator = createImageGenerator(process.env, root);
 const portraitPrompts = imageGenerator.provider === 'webui' ? await loadPortraitPrompts(resolve(root, 'data')) : undefined;
 const assets = createWorldAssets(db, imageGenerator, resolve(dirname(dbPath), 'image-diagnostics'), portraitPrompts);
@@ -409,7 +416,8 @@ const server = createServer(async (req, res) => {
         const asset = images.get(id, expression);
         if (!asset) throw new RequestError(404, '立ち絵が未登録です。');
         const data = asset.image ?? await readFile(asset.filename);
-        res.writeHead(200, { 'Content-Type': asset.image ? 'image/png' : 'image/webp', 'Cache-Control': 'private, no-cache' });
+        const isPng = asset.image || asset.filename.endsWith('.png');
+        res.writeHead(200, { 'Content-Type': isPng ? 'image/png' : 'image/webp', 'Cache-Control': 'private, no-cache' });
         return res.end(data);
       }
       if (route === 'api/characters' && req.method === 'POST') {
