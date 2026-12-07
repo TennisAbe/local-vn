@@ -25,11 +25,16 @@ const arrivalPurpose = '(?:(?:邪魔|妨害|乱入|合流|相談|挨拶|報告)�
 const purposefulEntrance = new RegExp(
   `${contactActor}(?<name>${nameHead})[がはも]\\s*(?:[^\\p{P}\\n]{1,24}?(?:を|と|へ|に))?${arrivalPurpose}に(?:来た|来る|きた|くる|やって(?:きた|くる|来た|来る))(?=$|\\s|ので|けれど)`, 'u',
 );
+const incidentalEntrance = new RegExp(
+  `${contactActor}(?<name>(?:[\\p{L}\\p{N}・ー]{1,30}の)?(?:配下|部下|手下|従者|使者|側近))[がはも]\\s*(?:[^\\p{P}\\n]{1,20}?(?:から|より))?(?:現れ(?:た|る)|姿を(?:現した|見せた)|やって(?:きた|くる|来た|来る)|入って(?:きた|くる|来た|来る)|登場(?:した|する)?)(?=$|[、,\\s]|ので|けれど)`, 'u',
+);
 
 function readEntrance(text) {
   const line = text.normalize('NFKC').trim();
   const declared = line.match(/^新キャラ:\s*([\p{L}\p{N}・ー]{1,30})$/u)?.[1];
   if (declared) return { name: declared, literal: true };
+  const incidental = line.match(incidentalEntrance)?.groups.name;
+  if (incidental) return { name: incidental, incidental: true };
   const direct = line.match(entranceCommand)?.groups.name;
   if (direct) return { name: direct.trim(), requiresReply: true };
   for (const clause of [line, ...line.split(/[、,]/u)]) {
@@ -78,6 +83,7 @@ export function* entranceNames(narration, roster = cast, place) {
   for (const match of narration.normalize('NFKC').replace(/「[^」]*」|『[^』]*』/gu, '□').matchAll(/[^。.!?\n]+/gu)) {
     const entrance = readEntrance(match[0]);
     if (!entrance) continue;
+    if (entrance.incidental && !entranceActor(entrance.name, roster, place)) continue;
     const names = entrance.literal ? [entrance.name] : splitEntranceSubject(entrance.name, roster, place);
     for (const name of names) {
       yield names.length > 1 ? { name, index: match.index, group: entrance.name, requiresReply: true }
@@ -127,6 +133,7 @@ export function dialogueCheck(character, protagonist) {
   );
   const selfName = allowed.size && !allowed.has(character.name.normalize('NFKC'))
     && new RegExp(name + '(?:って(?![呼よ])|は|が|の|を|も|なら)', 'u');
+  const selfAddress = new RegExp(`(?:^|[。.!?…\\n])\\s*(${name}(?:様|さま|さん|殿|どの|ちゃん|くん|君|氏|先生|閣下|陛下|殿下|卿))(?=$|[、,。.!?…:：])`, 'u');
   const otherAddress = addresses.size && !addresses.has(protagonist.normalize('NFKC'))
     && new RegExp('(?:^|[。!?…])\\s*' + RegExp.escape(protagonist.normalize('NFKC')) + '(?=[、,!？?]|$)', 'u');
 
@@ -134,6 +141,8 @@ export function dialogueCheck(character, protagonist) {
     const ownWords = text.normalize('NFKC').trim()
       .replace(/^(?:「([^」]*)」|『([^』]*)』)$/u, (_, outer, inner) => outer ?? inner)
       .replace(/「[^」]*」|『[^』]*』/gu, ' ');
+    const addressedSelf = ownWords.match(selfAddress);
+    if (addressedSelf) return `「${addressedSelf[1]}」は話者本人への呼びかけです。実際の話者の ID を使い、未登録の人物が話した内容は地の文で間接的に伝えてください。`;
     const found = pronoun && ownWords.match(pronoun);
     if (found) return `一人称「${found[0]}」を設定の「${profile.pronoun}」に合わせてください。`;
     if (selfName && selfName.test(ownWords)) return `自分を「${character.name}」と第三者のように呼ばず、設定の一人称「${profile.pronoun}」で話してください。`;

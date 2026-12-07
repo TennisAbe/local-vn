@@ -277,6 +277,45 @@ test('設定に合わない過去台詞を例にせず、新しい台詞は作�
   assert.deepEqual(result.characterVoice, { id, name: 'アオ', pronoun: 'アタシ', address: 'ミカド' });
 });
 
+test('本人への敬称付きの呼びかけを検出し、引用や聞き手への呼びかけは通す', () => {
+  const check = dialogueCheck({ name: 'アスティリア' }, 'ミカド');
+  for (const line of ['アスティリア様。ご報告です。', '「……アスティリア様、ご報告です」', 'お待ちしました。アスティリア殿、ご報告です。']) {
+    assert.match(check(line), /話者本人への呼びかけ/);
+  }
+  assert.equal(check('私の配下が「アスティリア様」と呼んだわ。'), '');
+  assert.equal(check('「アスティリア様」と呼ぶのはおやめなさい。'), '');
+  assert.equal(check('ミカド様、私が調べてくるわ。'), '');
+});
+
+test('未登録の配下の報告を主人の台詞にした場合は、地の文で伝えるよう再生成する', async t => {
+  const id = 'C000199';
+  const roster = { ...cast, [id]: { name: 'アスティリア', profile: { pronoun: '私', address: 'ミカド' } } };
+  const scene = { ...opening, companion: id, participants: [id] };
+  const input = parseInput('アスティリアの配下が陰より現れる');
+  const misattributed = { kind: 'speech', speaker: id, text: 'アスティリア様。昨晩のうちに、境界の綻びが二箇所。' };
+  const blocks = [
+    { kind: 'narration', text: '配下は膝をつき、昨晩のうちに境界が二箇所で綻んだと報告した。' },
+    { kind: 'speech', speaker: id, text: '……そう。ご苦労。下がりなさい。' },
+  ];
+  const past = [{ scene, input: [], blocks: [misattributed] }];
+  let alwaysMisattribute = false;
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /未登録の配下.*地の文で間接的に/);
+    assert.doesNotMatch(messages.slice(1).map(message => message.content).join('\n'), /アスティリア様。昨晩/);
+    if (++calls % 2 === 1) return completion({ blocks: [misattributed] });
+    assert.match(messages[0].content, /「アスティリア様」は話者本人への呼びかけ/);
+    return completion({ blocks: alwaysMisattribute ? [misattributed] : blocks });
+  });
+  const config = { ...deepInfraConfig, cast: roster };
+  const generated = await generateReply({ ...storySession, scene }, past, input, config);
+  assert.deepEqual(generated.blocks.slice(1), blocks);
+  alwaysMisattribute = true;
+  await assert.rejects(generateReply({ ...storySession, scene }, past, input, config), /話者本人への呼びかけ/);
+  assert.equal(calls, 4);
+});
+
 test('話者の指定を省略した返信も、設定に反する一人称なら受け付けない', async t => {
   const id = 'C900001';
   const config = { ...deepInfraConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ' } } } };

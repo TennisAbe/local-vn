@@ -15,6 +15,16 @@ import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from '../wo
 
 const testGenerator = createImageGenerator({ IMAGE_PROVIDER: 'deepinfra', DEEPINFRA_API_KEY: 'test-only' });
 
+test('陰より現れる名無しの配下は地の文にし、主人や未登録の配下を話者に加えない', () => {
+  const id = 'C000199';
+  const roster = { ...cast, [id]: { name: 'アスティリア' } };
+  const input = parseInput('アスティリアの配下が陰より現れる');
+  assert.deepEqual(input, [{ kind: 'narration', text: 'アスティリアの配下が陰より現れる' }]);
+  assert.deepEqual(newCharacterNames(input, roster, 'ミカド'), []);
+  assert.deepEqual(prepareScene({ ...opening, participants: ['shuka'] }, input, roster, 'ミカド').scene.participants, ['shuka']);
+  assert.deepEqual(newCharacterNames(parseInput('*新キャラ:エリス*'), roster, 'ミカド'), ['エリス']);
+});
+
 test('未登録の人物の登場と未登録の場所への移動を、名前の言及から区別する', () => {
   assert.deepEqual(newCharacterNames(parseInput('エリスのことを知っている？'), cast, 'ミカド'), []);
   const input = parseInput('*そこにエリスが現れた。謎の旅人がやって来た。星降る庭へ移動した* エリス、おはよう');
