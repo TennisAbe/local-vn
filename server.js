@@ -249,18 +249,15 @@ async function makeTurn(session, history, raw, sceneBefore) {
   const plan = !playerAdded && plannedSceneArrival(scene, history, input, roster, departed);
   let reply;
   try {
-    let plannedArrival;
+    let suggestedArrival;
     if (plan && (plan.id || !hiddenName(plan.name))) {
       const id = plan.id ?? await registerCharacter(plan.name, plan.reason, scene.place);
       roster[id] = cast[id];
-      scene.participants.push(id);
-      scene.companion = id;
-      addressed.push(id);
-      plannedArrival = { kind: 'narration', arrival: id, text: roster[id].name + plan.cue, reason: plan.reason };
+      suggestedArrival = { id, reason: plan.reason };
     }
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
-        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, plannedArrival, worldLore,
+        ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, suggestedArrival, worldLore,
         portraitExpressions: id => Object.keys(images.forCharacter(id)),
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),
@@ -338,6 +335,7 @@ const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/character-editor.js', ['character-editor.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/stage-portraits.js', ['stage-portraits.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ...locations.map(({ image }) => [image, [image.slice(1), 'image/webp']]),
 ]);
@@ -351,7 +349,8 @@ function worldCatalogue() {
   const roster = Object.fromEntries(Object.entries({ ...cast, ...generatedCast }).map(
     ([id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait }]) =>
       [id, { name, portrait, world, generated, imageStatus, imageError, transparentPortrait,
-        hidden: hidden.has(id), manual: id.startsWith('m'), expressions: images.forCharacter(id) }],
+        hidden: hidden.has(id), manual: id.startsWith('m'), expressions: images.forCharacter(id),
+        portraitScale: setting('portrait-scale:' + id, 100) }],
   ));
   return { cast: roster, expressionLabels: expressions, locations: [...publicLocations, ...assets.list('place')],
     imageGenerationConfigured: Boolean(imageGenerator.generate), imageGenerationSetup: imageGenerator.setup };
@@ -406,6 +405,17 @@ const server = createServer(async (req, res) => {
       if (value) hidden.add(id);
       else hidden.delete(id);
       pending.clear();
+      return json(res, 200, worldCatalogue());
+    }
+    const portraitScale = path.match(/^\/api\/characters\/([a-zA-Z0-9]+)\/portrait-scale$/u);
+    if (portraitScale && req.method === 'POST') {
+      const id = portraitScale[1];
+      if (!Object.hasOwn(cast, id)) throw new RequestError(404, 'キャラクターが見つかりません。');
+      const { scale } = await body(req);
+      if (!Number.isInteger(scale) || scale < 50 || scale > 200) {
+        throw new RequestError(400, '全表情の拡大率は50〜200%で指定してください。');
+      }
+      putSetting.run('portrait-scale:' + id, JSON.stringify(scale));
       return json(res, 200, worldCatalogue());
     }
     const characterImage = path.match(/^\/(api\/characters|character-images)\/([a-zA-Z0-9]+)\/([a-z]+)$/u);

@@ -179,7 +179,7 @@ export function plannedSceneArrival(scene, turns, input, roster, departed) {
     candidates.sort(compare);
     const tied = candidates.filter(entry => compare(entry, candidates[0]) === 0);
     const { id, matches } = tied[turns.length % tied.length];
-    return { id, cue: 'がその場にやってきた。', reason: `話題の「${matches.join('、')}」に自然に関わる理由で登場する。` };
+    return { id, reason: `入力に「${matches.join('、')}」が含まれている。` };
   }
   if (last?.scene?.place === scene.place || /(?:自室|寝室|私室|自宅)$/u.test(scene.place)) return;
   const role = localRole(scene.place);

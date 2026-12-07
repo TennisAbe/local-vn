@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { cast, dialogueCheck } from '../characters.js';
 import { dialogueExamplesFor, selectDialogueExamples } from '../dialogue-examples.js';
 import { locationFor, locations, prepareScene, resumeScene } from '../scenes.js';
+import { speakersOnStage } from '../public/stage-portraits.js';
 import { generateReply, opening, parseInput, validateBlocks } from '../story.js';
 
 test('自由入力を順番に分類し、閉じていない記号を保持する', () => {
@@ -115,7 +116,7 @@ test('現在の相手と話題の台詞例を選び、変更前の呼び方は�
   const homura = { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
   const examples = selectDialogueExamples('C000129', homura, homura, 'ミカド', parseInput('二日酔いか？'));
   assert.deepEqual(examples.map(({ scene }) => scene), ['二日酔い']);
-  assert.match(examples[0].text, /声でけえ！.*アタシ.*水くれ/);
+  assert.equal(examples[0].text, dialogueExamplesFor('C000129').find(([scene]) => scene === '二日酔い')[2]);
   const renamed = { ...homura, profile: { ...homura.profile, address: '隊長' } };
   const fallback = selectDialogueExamples('C000129', renamed, homura, 'ミカド', parseInput('二日酔いか？'));
   assert.equal(fallback.length, 3);
@@ -372,10 +373,40 @@ test('呼びかけた相手と同席者が個別の話者として返答し、�
   });
   const result = await generateReply({ ...storySession, scene }, [], input, { ...deepInfraConfig, cast: groupCast, addressed, departed });
   assert.equal(calls, 2);
-  assert.equal(result.blocks[1].arrival, 'C000147');
+  assert.deepEqual(result.blocks.map(block => block.speaker ?? block.arrival),
+    [undefined, 'C000129', 'shuka', 'C000147', 'C000147']);
   assert.deepEqual(result.characterVoices.map(actor => actor.id), ['C000129', 'shuka', 'C000147']);
   assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', text: 'おはよう' }] }, scene.participants, groupCast));
   assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: 'C000147', text: 'おはよう' }] }, scene.participants, groupCast));
+});
+
+test('自動登場の候補を出さず、その場の話者だけで返答できる', async t => {
+  const scene = { ...opening, companion: 'C000129', participants: ['C000129'] };
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.match(messages[0].content, /「パラム」は任意の登場候補/);
+    assert.match(messages[0].content, /主な会話相手は「ホムラ」/);
+    return completion({ blocks: [{ kind: 'speech', speaker: 'C000129', text: 'ちょっと、こっち向けよ。' }] });
+  });
+  const result = await generateReply({ ...storySession, scene }, [], parseInput('*ホムラが体を寄せ誘惑してくる*'),
+    { ...deepInfraConfig, cast: groupCast, suggestedArrival: { id: 'C000147', reason: '入力に「誘惑」が含まれている。' } });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(result.blocks.map(block => block.speaker ?? block.arrival), [undefined, 'C000129']);
+});
+
+test('地の文の登場や表情指定では立ち絵を変えず、初台詞で最後の話者と入れ替える', () => {
+  const blocks = [
+    { kind: 'speech', speaker: 'protagonist' },
+    { kind: 'speech', speaker: 'C000129' },
+    { kind: 'narration', expressionActor: 'C000129' },
+    { kind: 'narration', arrival: 'C000199', expressionActor: 'C000199' },
+    { kind: 'speech', speaker: 'C000199' },
+    { kind: 'speech', speaker: 'C000129' },
+  ];
+  assert.deepEqual(speakersOnStage(blocks.slice(0, 1), () => true), ['protagonist']);
+  assert.deepEqual(speakersOnStage(blocks.slice(0, 4), () => true), ['protagonist', 'C000129']);
+  assert.deepEqual(speakersOnStage(blocks.slice(0, 5), () => true), ['protagonist', 'C000199']);
+  assert.deepEqual(speakersOnStage(blocks, () => true), ['protagonist', 'C000129']);
 });
 
 test('移動後に表記を正規化し、地の文に現れた候補をその時点から話者として扱う', async t => {

@@ -120,7 +120,10 @@ h1 { font-weight: 650; letter-spacing: .06em; }
 .cast-slot:nth-child(2):not(:has([data-transparent])) { padding-top: 18px; }
 .cast-row[data-count="1"] { width: min(72%, 550px); }
 .cast-slot[data-speaking="true"] { z-index: 1; }
-.cast-slot .cast-portrait { width: 164%; flex: none; object-position: center bottom; }
+.cast-slot .cast-portrait {
+  width: 164%; flex: none; object-position: center bottom;
+  scale: var(--portrait-scale, 1); transform-origin: center bottom;
+}
 .cast-portrait {
   width: 100%; height: 100%; min-height: 0; object-fit: contain; object-position: center top;
   filter: drop-shadow(0 10px 16px #070b15b0);

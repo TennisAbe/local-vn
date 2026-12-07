@@ -1,4 +1,5 @@
 import { createCharacterImageEditor } from './character-editor.js';
+import { speakersOnStage } from './stage-portraits.js';
 
 const select = id => document.getElementById(id);
 const reply = select('reply');
@@ -151,16 +152,26 @@ function watchPortrait(image, onChange = () => {}) {
 
 function renderPortraits(items, speaker, introStart) {
   const row = select('cast-row');
-  const upcoming = new Set(items.slice(session.cursor + 1).map(block => block.arrival).filter(Boolean));
-  const previousSpeakers = items.slice(introStart ?? 0, session.cursor).reverse().filter(block => block.kind === 'speech').map(block => block.speaker);
-  const participants = introStart === undefined ? session.scene.participants : [speaker, ...previousSpeakers];
-  const present = [...new Set(participants)].filter(id => id !== 'protagonist' && Object.hasOwn(cast, id) && !cast[id].hidden && !upcoming.has(id));
   const actor = Object.values(cast).find(character => character.name === session.protagonist);
-  const lineup = [...(actor ? ['protagonist'] : []), ...present];
-  const block = items[session.cursor];
-  const priority = [speaker, block?.arrival, block?.expressionActor, previousSpeakers[0], session.scene.companion, 'protagonist', ...present];
-  const selected = [...new Set(priority)].filter(id => lineup.includes(id)).slice(0, 2);
-  const visible = lineup.filter(id => selected.includes(id));
+  const inPrologue = !session.turns.length && !session.awaitingReply;
+  const read = items.slice(introStart ?? 0, session.cursor + 1);
+  const earlier = [];
+  if (!inPrologue) {
+    const previous = session.awaitingReply ? session.turns : session.turns.slice(0, -1);
+    const changesPlace = !session.awaitingReply && session.turns.at(-1)?.sceneBefore?.place !== session.scene.place
+      && Boolean(session.turns.at(-1)?.sceneBefore?.place);
+    if (!changesPlace) {
+      const boundary = previous.findLastIndex(turn => turn.scene?.place !== session.scene.place);
+      const samePlace = previous.slice(boundary + 1);
+      const introPlace = session.intro.findLastIndex(block => block.place);
+      if (!session.awaitingReply && boundary === -1 && session.intro[introPlace]?.place === session.scene.place) {
+        earlier.push(...session.intro.slice(introPlace));
+      }
+      for (const turn of samePlace) earlier.push(...turn.blocks);
+    }
+  }
+  const visible = speakersOnStage([...earlier, ...read], id => id === 'protagonist' ? Boolean(actor) :
+    Object.hasOwn(cast, id) && !cast[id].hidden && (inPrologue || session.scene.participants.includes(id)));
   const moods = new Map();
   if (introStart === undefined && session.turns.length) {
     const earlier = session.awaitingReply ? session.turns.slice(-3) : session.turns.slice(-4, -1);
@@ -172,7 +183,7 @@ function renderPortraits(items, speaker, introStart) {
       }
     }
   }
-  for (const block of items.slice(introStart ?? 0, session.cursor + 1)) {
+  for (const block of read) {
     const actor = block.expressionActor ?? block.speaker;
     if (block.expression && actor) moods.set(actor, block.expression);
   }
@@ -196,6 +207,7 @@ function renderPortraits(items, speaker, introStart) {
     }
     if (row.children[index] !== slot) row.insertBefore(slot, row.children[index] ?? null);
     portrait(slot.firstElementChild, character, moods.get(id));
+    slot.style.setProperty('--portrait-scale', (character?.portraitScale ?? 100) / 100);
     slot.dataset.speaking = String(id === speaker);
     slot.lastElementChild.hidden = character?.imageStatus !== 'pending' || Boolean(character.expressions?.neutral);
   }
@@ -804,13 +816,15 @@ function fillCharacterPicker(id) {
   if (cast[id]) characterPicker.value = id;
 }
 
-const characterImages = createCharacterImageEditor(async (id, expression, image) => {
-  const world = await request('/api/characters/' + id + '/' + expression, { image });
+async function updateCharacterArtwork(id, action, payload) {
+  const world = await request('/api/characters/' + id + '/' + action, payload);
   updateWorld(world);
   renderProfilePortrait();
   if (session) renderSceneArtwork();
   return cast[id];
-});
+}
+
+const characterImages = createCharacterImageEditor(updateCharacterArtwork);
 
 select('create-character-button').addEventListener('click', () => {
   select('create-character-status').textContent = '';

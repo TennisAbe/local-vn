@@ -10,22 +10,29 @@ export function createCharacterImageEditor(save) {
   const top = select('character-image-y');
   const saveButton = select('save-character-image');
   const reset = select('reset-character-image');
+  const sharedScale = select('character-scale');
+  const scaleValue = select('character-scale-value');
+  const saveScale = select('save-character-scale');
   const status = select('character-image-status');
 
   let id, character, image;
   let ticket = 0;
   let saving = false;
 
-  function render() {
+  function render(includeSharedScale = true) {
     const { width, height } = canvas;
     context.clearRect(0, 0, width, height);
     saveButton.disabled = !image || saving;
+    sharedScale.disabled = !character || saving;
+    saveScale.disabled = sharedScale.disabled || Number(sharedScale.value) === (character.portraitScale ?? 100);
+    scaleValue.textContent = sharedScale.value + '%';
     if (!image) return;
-    const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight) * Number(zoom.value) / 100;
+    const multiplier = includeSharedScale ? Number(sharedScale.value) / 100 : 1;
+    const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight) * Number(zoom.value) / 100 * multiplier;
     const drawWidth = image.naturalWidth * scale;
     const drawHeight = image.naturalHeight * scale;
-    const x = (width - drawWidth) / 2 + width * Number(left.value) / 100;
-    const y = height - drawHeight + height * Number(top.value) / 100;
+    const x = (width - drawWidth) / 2 + width * Number(left.value) / 100 * multiplier;
+    const y = height - drawHeight + height * Number(top.value) / 100 * multiplier;
     context.drawImage(image, x, y, drawWidth, drawHeight);
   }
 
@@ -61,12 +68,17 @@ export function createCharacterImageEditor(save) {
   async function submit(remove) {
     if (saving || (!remove && !image)) return;
     const current = ticket;
+    let data = null;
+    if (!remove) {
+      render(false);
+      data = canvas.toDataURL('image/png');
+    }
     saving = true;
     picker.disabled = file.disabled = reset.disabled = true;
     render();
     status.textContent = '保存中…';
     try {
-      const updated = await save(id, picker.value, remove ? null : canvas.toDataURL('image/png'));
+      const updated = await save(id, picker.value, { image: data });
       if (current !== ticket) return;
       character = updated;
       await loadVariant();
@@ -80,9 +92,29 @@ export function createCharacterImageEditor(save) {
     }
   }
 
+  async function submitScale() {
+    if (saveScale.disabled) return;
+    const current = id;
+    saving = true;
+    render();
+    status.textContent = '全表情のサイズを保存中…';
+    try {
+      const updated = await save(current, 'portrait-scale', { scale: Number(sharedScale.value) });
+      if (id !== current) return;
+      character = updated;
+      sharedScale.value = String(character.portraitScale);
+      status.textContent = '全表情のサイズを保存しました。';
+    } catch (error) {
+      if (id === current) status.textContent = error.message;
+    } finally {
+      saving = false;
+      render();
+    }
+  }
+
   panel.addEventListener('toggle', () => { if (panel.open) loadVariant(); });
   picker.addEventListener('change', loadVariant);
-  for (const control of [zoom, left, top]) control.addEventListener('input', render);
+  for (const control of [zoom, left, top, sharedScale]) control.addEventListener('input', () => render());
   file.addEventListener('change', async () => {
     if (!file.files.length) return;
     const source = URL.createObjectURL(file.files[0]);
@@ -91,12 +123,14 @@ export function createCharacterImageEditor(save) {
   });
   saveButton.addEventListener('click', () => submit(false));
   reset.addEventListener('click', () => submit(true));
+  saveScale.addEventListener('click', submitScale);
 
   return {
     setCharacter(nextId, nextCharacter, labels) {
       ++ticket;
       id = nextId;
       character = nextCharacter;
+      sharedScale.value = String(character?.portraitScale ?? 100);
       const expression = picker.value || 'neutral';
       picker.replaceChildren(...Object.entries(labels).map(([key, label]) =>
         new Option(label + (character?.expressions?.[key] ? '（登録済み）' : ''), key)));
