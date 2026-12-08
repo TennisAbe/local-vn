@@ -217,7 +217,13 @@ RPGモードの DOM UI 実装に適用する。Canvas 内のコマアニメ自�
   goblin-sprite.png（98×104）、goblin-size-check.png（ホムラ 160px との対比確認図。
   頭がホムラの腰あたり＝子供ほどの背丈）。仕様書は goblin-sprite-brief.md
 - 開発リポジトリ：TennisAbe/local-vn の rpg ブランチ（作業コピー ~/workspace/local-vn-rpg）。
-  push には gh のデバイスコード・ログインが別途必要）
+  push には gh のデバイスコード・ログインが別途必要
+- 2026-12-09：ステップ2「戦闘の骨格」完了。rpg/battle.js（決定論エンジン：攻撃／スキル
+  （強撃・仮）／防御／逃げる、素早さ順、シード注入可能な乱数）、rpg/enemies.js（敵定義）、
+  rpg/stats.js（仮置きステータスと成長）、rpg/progress.js（専用テーブル rpg_progress）。
+  画面は public/rpg.js + C案レイアウト（敵カード左上・浮動HPバー・ターン順左下・
+  コマンド右下、モーショントークン適用）。パーティは最大4人に確定（モックアップ承認済み）。
+  残り：拠点帰還・全回復、エリア選択と探索、フレームアニメ（ステップ3以降））
 - モックアップのファイル（rpg-battle フォルダ）：media-generation-battle-ui-a-gbf-*、
   media-generation-battle-ui-b-command-*、media-generation-battle-ui-c-modern-*、
   media-generation-battle-ui-c-skill-*、media-generation-battle-ui-c-ougi-*、
