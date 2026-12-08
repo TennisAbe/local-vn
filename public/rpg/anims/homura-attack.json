@@ -1,0 +1,48 @@
+{
+ "name": "homura-attack",
+ "base": "/rpg/anims/homura/",
+ "impactIndex": 5,
+ "totalMs": 1790,
+ "frames": [
+  {
+   "src": "ready.webp",
+   "duration": 210
+  },
+  {
+   "src": "ready.webp",
+   "duration": 210
+  },
+  {
+   "src": "raise.webp",
+   "duration": 280
+  },
+  {
+   "src": "raise.webp",
+   "duration": 130
+  },
+  {
+   "src": "midswing.webp",
+   "duration": 90
+  },
+  {
+   "src": "side-impact.webp",
+   "duration": 210
+  },
+  {
+   "src": "side-impact.webp",
+   "duration": 130
+  },
+  {
+   "src": "ready.webp",
+   "duration": 160
+  },
+  {
+   "src": "ready.webp",
+   "duration": 160
+  },
+  {
+   "src": "ready.webp",
+   "duration": 210
+  }
+ ]
+}

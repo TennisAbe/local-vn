@@ -3,6 +3,42 @@
 const select = id => document.getElementById(id);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const sleep = ms => (reducedMotion.matches ? Promise.resolve() : new Promise(r => setTimeout(r, ms)));
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+// フレームアニメ（ステップ3）：完成版モーションWebPから抽出したタイミングを
+// マニフェスト（public/rpg/anims/*.json）に落とし、対象キャラの行動だけ
+// フレーム再生に差し替える。素材は反転表示しない（眼帯の位置が変わるため）。
+// 読み込みに失敗したキャラ・技は従来の突進＋点滅演出にフォールバックする。
+const FRAME_ANIM_SOURCES = {
+  'ホムラ': { attack: '/rpg/anims/homura-attack.json', skill: '/rpg/anims/homura-skill.json' },
+};
+const frameAnimCache = new Map();
+let frameAnimPromise = null;
+
+function ensureFrameAnims() {
+  if (!frameAnimPromise) {
+    frameAnimPromise = (async () => {
+      for (const [name, kinds] of Object.entries(FRAME_ANIM_SOURCES)) {
+        for (const [type, url] of Object.entries(kinds)) {
+          const key = `${name}:${type}`;
+          try {
+            const manifest = await request(url);
+            const images = await Promise.all(manifest.frames.map(frame => new Promise((resolveImage, rejectImage) => {
+              const image = new Image();
+              image.onload = () => resolveImage(image);
+              image.onerror = rejectImage;
+              image.src = manifest.base + frame.src;
+            })));
+            frameAnimCache.set(key, { manifest, images });
+          } catch {
+            frameAnimCache.set(key, null);
+          }
+        }
+      }
+    })();
+  }
+  return frameAnimPromise;
+}
 
 let cast = {};
 let partyStats = {};
@@ -44,6 +80,7 @@ async function openRpg() {
     cast = world.cast;
     partyStats = rpg.partyStats;
     enemyDefs = rpg.enemies;
+    void ensureFrameAnims();
     renderRoster();
     const goblin = enemyDefs.find(e => e.id === 'goblin');
     select('rpg-enemy-info').textContent = goblin
@@ -240,6 +277,8 @@ async function submitRound() {
     });
     battle = data.battle;
     pending = {};
+    // フレーム素材の読み込みが終わっていなければ少しだけ待つ（失敗時はフォールバック）。
+    await Promise.race([ensureFrameAnims(), wait(2500)]);
     await playEvents(data.events);
     displayHp = undefined;
     renderField();
@@ -255,17 +294,118 @@ async function submitRound() {
   }
 }
 
+// フレーム再生中は renderField() でDOMを作り直せないため、対象ユニットの
+// HPバー・HP数値だけを直接更新する。
+function updateUnitHp(uid) {
+  const unit = battle.units.find(u => u.uid === uid);
+  const box = unitElement(uid);
+  if (!unit || !box) return;
+  const hp = hpOf(unit);
+  const fill = box.querySelector('.rpg-hp-fill');
+  if (fill) {
+    fill.style.width = `${Math.max(0, hp / unit.maxHp * 100)}%`;
+    fill.classList.toggle('rpg-hp-low', hp / unit.maxHp <= 0.25);
+  }
+  const text = box.querySelector('.rpg-hp-text');
+  if (text) text.textContent = `HP ${hp}/${unit.maxHp}`;
+  if (hp <= 0) box.classList.add('rpg-down');
+}
+
+function showDamageNumber(box, damage) {
+  const el = document.createElement('span');
+  el.className = 'rpg-damage';
+  el.textContent = damage;
+  box.append(el);
+  setTimeout(() => el.remove(), 900);
+}
+
+// 炎の残り火のような簡易パーティクル（被弾位置から飛び散る火の粉）。
+function spawnEmbers(box) {
+  const wrap = document.createElement('span');
+  wrap.className = 'rpg-embers';
+  for (let i = 0; i < 10; i++) {
+    const dot = document.createElement('i');
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 26 + Math.random() * 46;
+    dot.style.setProperty('--dx', `${Math.cos(angle) * dist}px`);
+    dot.style.setProperty('--dy', `${Math.sin(angle) * dist - 18}px`);
+    dot.style.animationDelay = `${Math.random() * 90}ms`;
+    wrap.append(dot);
+  }
+  box.append(wrap);
+  setTimeout(() => wrap.remove(), 780);
+}
+
+function shakeField(strong) {
+  const view = select('rpg-battle');
+  view.classList.remove('rpg-shake', 'rpg-shake-strong');
+  void view.offsetWidth;
+  view.classList.add(strong ? 'rpg-shake-strong' : 'rpg-shake');
+  setTimeout(() => view.classList.remove('rpg-shake', 'rpg-shake-strong'), 400);
+}
+
+// マニフェストのタイミングどおりにフレームを切り替える。インパクトの
+// フレームが表示される瞬間に onImpact() を呼び、ダメージ表示を同期させる。
+// prefers-reduced-motion では構え→インパクトの静止画2枚に落とす。
+async function playFrameAnim(actorBox, anim, onImpact) {
+  const frame = document.createElement('img');
+  frame.className = 'rpg-anim-frame';
+  frame.alt = '';
+  actorBox.classList.add('rpg-animating');
+  actorBox.append(frame);
+  try {
+    if (reducedMotion.matches) {
+      frame.src = anim.images[0].src;
+      await wait(160);
+      frame.src = anim.images[anim.manifest.impactIndex].src;
+      onImpact();
+      await wait(160);
+      return;
+    }
+    for (let i = 0; i < anim.manifest.frames.length; i++) {
+      frame.src = anim.images[i].src;
+      if (i === anim.manifest.impactIndex) onImpact();
+      await wait(anim.manifest.frames[i].duration);
+    }
+  } finally {
+    frame.remove();
+    actorBox.classList.remove('rpg-animating');
+  }
+}
+
 async function playEvents(events) {
   for (const event of events) {
     const actor = unitElement(event.actor);
     if (event.type === 'attack' || event.type === 'skill') {
+      const actorUnit = battle.units.find(u => u.uid === event.actor);
+      const anim = actorUnit?.side === 'party'
+        ? frameAnimCache.get(`${actorUnit.name}:${event.type}`) : null;
+      const message = `${unitName(event.actor)} の${event.type === 'skill' ? '強撃（仮）' : 'こうげき'}！ ${unitName(event.target)} に ${event.damage} のダメージ${event.defended ? '（防御で軽減）' : ''}`;
+      if (anim && actor) {
+        await playFrameAnim(actor, anim, () => {
+          const target = unitElement(event.target);
+          target?.classList.add('rpg-hit');
+          displayHp?.set(event.target, event.targetHp);
+          log(message);
+          if (target) {
+            updateUnitHp(event.target);
+            showDamageNumber(target, event.damage);
+            if (!reducedMotion.matches) {
+              shakeField(event.type === 'skill');
+              spawnEmbers(target);
+            }
+          }
+        });
+        unitElement(event.target)?.classList.remove('rpg-hit');
+        continue;
+      }
       const target = unitElement(event.target);
-      const side = battle.units.find(u => u.uid === event.actor)?.side;
+      const side = actorUnit?.side;
       actor?.classList.add(side === 'party' ? 'rpg-dash-right' : 'rpg-dash-left');
       await sleep(260);
       target?.classList.add('rpg-hit');
       displayHp?.set(event.target, event.targetHp);
-      log(`${unitName(event.actor)} の${event.type === 'skill' ? '強撃（仮）' : 'こうげき'}！ ${unitName(event.target)} に ${event.damage} のダメージ${event.defended ? '（防御で軽減）' : ''}`);
+      log(message);
       renderField();
       await sleep(220);
       actor?.classList.remove('rpg-dash-right', 'rpg-dash-left');

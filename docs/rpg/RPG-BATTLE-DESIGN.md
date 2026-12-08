@@ -224,6 +224,16 @@ RPGモードの DOM UI 実装に適用する。Canvas 内のコマアニメ自�
   画面は public/rpg.js + C案レイアウト（敵カード左上・浮動HPバー・ターン順左下・
   コマンド右下、モーショントークン適用）。パーティは最大4人に確定（モックアップ承認済み）。
   残り：拠点帰還・全回復、エリア選択と探索、フレームアニメ（ステップ3以降））
+- 2026-12-09：ステップ3「Canvas演出（フレームアニメ）」完了。ホムラの通常攻撃＝炎剣
+  4ポーズ、スキル（強撃・仮）＝奥義30ポーズをフレーム再生に差し替え。タイミングは
+  完成版WebP 2本の ANMF duration をそのままマニフェスト化
+  （public/rpg/anims/homura-attack.json＝10フレーム／1790ms、homura-skill.json＝
+  36フレーム／5010ms、インパクトは attack 920ms 時点・skill 3400ms 時点）。
+  配信用フレームは高さ720pxのWebP 32枚・計約4.0MiB（元PNG 45MB、PNGのままでは
+  約15MBのためWebP化）。ダメージ数字・被弾点滅・画面シェイク・火の粉をインパクトに
+  同期。prefers-reduced-motion では静止画2枚＋エフェクト省略、読み込み失敗時は
+  ステップ2の突進演出にフォールバック。素材は反転表示しない（眼帯ルール）。
+  残り：他キャラのフレーム化、拠点帰還・全回復、エリア選択と探索
 - モックアップのファイル（rpg-battle フォルダ）：media-generation-battle-ui-a-gbf-*、
   media-generation-battle-ui-b-command-*、media-generation-battle-ui-c-modern-*、
   media-generation-battle-ui-c-skill-*、media-generation-battle-ui-c-ougi-*、

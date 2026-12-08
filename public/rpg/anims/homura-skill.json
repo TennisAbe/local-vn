@@ -1,0 +1,152 @@
+{
+ "name": "homura-skill",
+ "base": "/rpg/anims/homura/",
+ "impactIndex": 27,
+ "totalMs": 5010,
+ "frames": [
+  {
+   "src": "ready.webp",
+   "duration": 140
+  },
+  {
+   "src": "ready.webp",
+   "duration": 140
+  },
+  {
+   "src": "hand.webp",
+   "duration": 130
+  },
+  {
+   "src": "stance.webp",
+   "duration": 130
+  },
+  {
+   "src": "half.webp",
+   "duration": 130
+  },
+  {
+   "src": "charge-start.webp",
+   "duration": 140
+  },
+  {
+   "src": "flames.webp",
+   "duration": 150
+  },
+  {
+   "src": "charge.webp",
+   "duration": 200
+  },
+  {
+   "src": "vortex.webp",
+   "duration": 180
+  },
+  {
+   "src": "charge-deep.webp",
+   "duration": 200
+  },
+  {
+   "src": "concentrate.webp",
+   "duration": 170
+  },
+  {
+   "src": "concentrate.webp",
+   "duration": 120
+  },
+  {
+   "src": "crouch.webp",
+   "duration": 160
+  },
+  {
+   "src": "takeoff.webp",
+   "duration": 110
+  },
+  {
+   "src": "leap.webp",
+   "duration": 120
+  },
+  {
+   "src": "rise.webp",
+   "duration": 120
+  },
+  {
+   "src": "grow.webp",
+   "duration": 140
+  },
+  {
+   "src": "apex.webp",
+   "duration": 150
+  },
+  {
+   "src": "giant-raise.webp",
+   "duration": 170
+  },
+  {
+   "src": "giant-raise.webp",
+   "duration": 110
+  },
+  {
+   "src": "tilt20.webp",
+   "duration": 80
+  },
+  {
+   "src": "swing-start.webp",
+   "duration": 70
+  },
+  {
+   "src": "tilt70.webp",
+   "duration": 70
+  },
+  {
+   "src": "giant-swing.webp",
+   "duration": 70
+  },
+  {
+   "src": "maxarc.webp",
+   "duration": 70
+  },
+  {
+   "src": "pre-impact.webp",
+   "duration": 60
+  },
+  {
+   "src": "contact.webp",
+   "duration": 70
+  },
+  {
+   "src": "giant-impact.webp",
+   "duration": 100
+  },
+  {
+   "src": "giant-impact.webp",
+   "duration": 110
+  },
+  {
+   "src": "giant-impact.webp",
+   "duration": 220
+  },
+  {
+   "src": "clearing.webp",
+   "duration": 200
+  },
+  {
+   "src": "fade.webp",
+   "duration": 190
+  },
+  {
+   "src": "shrink2.webp",
+   "duration": 170
+  },
+  {
+   "src": "side-impact.webp",
+   "duration": 200
+  },
+  {
+   "src": "recover.webp",
+   "duration": 220
+  },
+  {
+   "src": "ready.webp",
+   "duration": 200
+  }
+ ]
+}

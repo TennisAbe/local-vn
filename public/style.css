@@ -350,6 +350,7 @@ dialog::backdrop { background: #080c10bb; }
 #rpg-skill:not(:disabled) { border-color: var(--gold); color: var(--gold); font-weight: 700; }
 
 .rpg-unit {
+  position: relative;
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   transition: transform 250ms ease-out, opacity 350ms ease-out, filter 150ms ease-out;
 }
@@ -367,6 +368,52 @@ dialog::backdrop { background: #080c10bb; }
 .rpg-dash-right { transform: translateX(72px); }
 .rpg-dash-left { transform: translateX(-72px); }
 .rpg-hit { animation: rpg-flash 150ms ease-out; }
+
+/* フレームアニメ（ステップ3）：行動キャラの上にフレーム画像を重ねて再生する。
+   素材は反転させない（眼帯の左右が入れ替わるため）。 */
+.rpg-anim-frame {
+  position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%);
+  height: 300px; max-width: none; z-index: 4; pointer-events: none;
+}
+.rpg-animating .rpg-ally-image { visibility: hidden; }
+.rpg-damage {
+  position: absolute; left: 50%; top: 30%; z-index: 5; pointer-events: none;
+  font-size: 26px; font-weight: 800; color: #ffd9a0;
+  text-shadow: 0 2px 6px rgb(0 0 0 / .8), 0 0 14px rgb(255 120 30 / .55);
+  animation: rpg-damage-float 850ms ease-out forwards;
+}
+.rpg-embers { position: absolute; left: 50%; top: 45%; z-index: 5; pointer-events: none; }
+.rpg-embers i {
+  position: absolute; width: 6px; height: 6px; border-radius: 50%;
+  background: #ffb347; box-shadow: 0 0 6px 2px rgb(255 110 20 / .65);
+  opacity: 0; animation: rpg-ember 620ms ease-out forwards;
+}
+.rpg-shake { animation: rpg-shake 300ms linear; }
+.rpg-shake-strong { animation: rpg-shake-strong 380ms linear; }
+
+@keyframes rpg-damage-float {
+  0% { opacity: 0; transform: translate(-50%, 8px) scale(.92); }
+  18% { opacity: 1; transform: translate(-50%, 0) scale(1.05); }
+  100% { opacity: 0; transform: translate(-50%, -46px) scale(1); }
+}
+@keyframes rpg-ember {
+  0% { opacity: 1; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.25); }
+}
+@keyframes rpg-shake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-5px, 2px); }
+  40% { transform: translate(5px, -2px); }
+  60% { transform: translate(-4px, -1px); }
+  80% { transform: translate(3px, 1px); }
+}
+@keyframes rpg-shake-strong {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-9px, 3px); }
+  40% { transform: translate(8px, -4px); }
+  60% { transform: translate(-7px, -2px); }
+  80% { transform: translate(5px, 2px); }
+}
 
 .rpg-log {
   margin-top: 14px; max-height: 148px; overflow-y: auto; overscroll-behavior: contain;
@@ -400,4 +447,5 @@ dialog::backdrop { background: #080c10bb; }
   .rpg-panel, .rpg-field, .rpg-commands, .rpg-result p { animation: none; }
   .rpg-hit { animation: none; }
   .rpg-dash-right, .rpg-dash-left { transform: none; }
+  .rpg-damage, .rpg-embers i, .rpg-shake, .rpg-shake-strong { animation: none; }
 }

@@ -566,6 +566,18 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': file[1] });
       return res.end(data);
     }
+    // RPGモードのフレームアニメ素材（マニフェストJSONとフレーム画像）。
+    // ファイル名は英小文字・数字・ハイフンのみ許可し、パストラバーサルを防ぐ。
+    const animFile = path.match(/^\/rpg\/anims\/([a-z0-9-]+(?:\/[a-z0-9-]+)?\.(?:webp|json))$/u);
+    if (req.method === 'GET' && animFile) {
+      const data = await readFile(resolve(root, 'public', 'rpg/anims', animFile[1])).catch(() => null);
+      if (!data) throw new RequestError(404, 'アニメ素材が見つかりません。');
+      res.writeHead(200, {
+        'Content-Type': animFile[1].endsWith('.json') ? 'application/json; charset=utf-8' : 'image/webp',
+        'Cache-Control': 'private, no-cache',
+      });
+      return res.end(data);
+    }
     const portraitFile = portraitFiles.get(path);
     if (req.method === 'GET' && portraitFile) {
       const data = await readFile(portraitFile);
