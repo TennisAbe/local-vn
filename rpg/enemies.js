@@ -22,6 +22,17 @@ export function enemyDefinition(id) {
   return enemies[id];
 }
 
+// エリア難易度用の敵レベル補正（仮置き）：レベルが1上がるごとに HP+6・攻撃+2・経験値+5。
+export function enemyAtLevel(definition, level = 1) {
+  const steps = Math.max(0, level - 1);
+  return {
+    ...definition, level,
+    maxHp: definition.maxHp + steps * 6,
+    atk: definition.atk + steps * 2,
+    xp: definition.xp + steps * 5,
+  };
+}
+
 export function publicEnemies() {
   return Object.values(enemies).map(({ id, name, sprite, minCount, maxCount, area }) =>
     ({ id, name, sprite, minCount, maxCount, area }));

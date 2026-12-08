@@ -43,7 +43,9 @@ function ensureFrameAnims() {
 let cast = {};
 let partyStats = {};
 let enemyDefs = [];
+let areaDefs = [];
 let selected = new Set();
+let run = null;
 let battleId;
 let battle;
 let pending = {};
@@ -52,6 +54,23 @@ let targetUid;
 let resolving = false;
 // 演出中だけ使う表示用HP（サーバから返った最終状態を先に見せないため）。
 let displayHp;
+
+// RPG内のサブ画面（拠点／編成／エリア選択／探索／戦闘）の切り替え。
+// 退場は 150ms・-12px（モーショントークン）、入場は各パネルのCSSアニメーション。
+const SCREEN_IDS = ['rpg-hub', 'rpg-setup', 'rpg-areas', 'rpg-explore', 'rpg-battle'];
+let currentScreen = null;
+
+async function showScreen(id) {
+  const next = select(id);
+  if (currentScreen === next) return;
+  if (currentScreen && !currentScreen.hidden) {
+    currentScreen.classList.add('rpg-leaving');
+    await sleep(150);
+    currentScreen.classList.remove('rpg-leaving');
+  }
+  for (const screenId of SCREEN_IDS) select(screenId).hidden = screenId !== id;
+  currentScreen = next;
+}
 
 async function request(path, options = {}) {
   const response = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
@@ -69,31 +88,198 @@ function status(message) {
   select('rpg-status').textContent = message;
 }
 
+function hubStatus(message) {
+  select('rpg-hub-status').textContent = message;
+}
+
+async function refreshRpgData() {
+  const [world, rpg] = await Promise.all([request('/api/world'), request('/api/rpg')]);
+  cast = world.cast;
+  partyStats = rpg.partyStats;
+  enemyDefs = rpg.enemies;
+  areaDefs = rpg.areas;
+  return rpg;
+}
+
 async function openRpg() {
   select('list-view').hidden = true;
   select('novel-view').hidden = true;
   select('rpg-view').hidden = false;
-  select('rpg-setup').hidden = false;
-  select('rpg-battle').hidden = true;
+  currentScreen = null;
   try {
-    const [world, rpg] = await Promise.all([request('/api/world'), request('/api/rpg')]);
-    cast = world.cast;
-    partyStats = rpg.partyStats;
-    enemyDefs = rpg.enemies;
+    const rpg = await refreshRpgData();
+    // 編成は専用ストアの保存値を初期選択にする（未保存なら空）。
+    selected = new Set((rpg.party ?? []).filter(id => cast[id] && !cast[id].hidden));
     void ensureFrameAnims();
-    renderRoster();
-    const goblin = enemyDefs.find(e => e.id === 'goblin');
-    select('rpg-enemy-info').textContent = goblin
-      ? `行き先：${goblin.area}（${goblin.name} ${goblin.minCount}〜${goblin.maxCount}体）` : '';
-    status('');
+    renderHub();
+    select('rpg-hub').hidden = false;
+    for (const id of SCREEN_IDS) if (id !== 'rpg-hub') select(id).hidden = true;
+    currentScreen = select('rpg-hub');
+    hubStatus('');
   } catch (error) {
-    status(error.message);
+    hubStatus(error.message);
   }
 }
 
 function closeRpg() {
   select('rpg-view').hidden = true;
   select('list-view').hidden = false;
+}
+
+// 拠点：パーティの状態（Lv・経験値・現在HP）と、編成／出発／休憩への導線。
+function renderHub() {
+  const box = select('rpg-hub-party');
+  box.replaceChildren();
+  const members = [...selected].filter(id => partyStats[id]);
+  if (!members.length) {
+    const line = document.createElement('p');
+    line.className = 'rpg-note';
+    line.textContent = 'パーティが編成されていません。「パーティ編成」から選んでください。';
+    box.append(line);
+  }
+  for (const id of members) {
+    const info = partyStats[id];
+    const card = document.createElement('div');
+    card.className = 'rpg-status-card';
+    const image = document.createElement('img');
+    image.className = 'rpg-status-image';
+    image.alt = '';
+    const path = portraitPath(cast[id]);
+    if (path) image.src = path;
+    else image.hidden = true;
+    const main = document.createElement('div');
+    main.className = 'rpg-status-main';
+    const name = document.createElement('strong');
+    name.textContent = `${cast[id].name}　Lv ${info.level}`;
+    const hpText = document.createElement('span');
+    hpText.className = 'rpg-hp-text rpg-status-hp';
+    hpText.textContent = `HP ${info.currentHp}/${info.stats.maxHp}`;
+    const hp = document.createElement('div');
+    hp.className = 'rpg-hp';
+    const fill = document.createElement('div');
+    fill.className = 'rpg-hp-fill';
+    fill.style.width = `${Math.max(0, info.currentHp / info.stats.maxHp * 100)}%`;
+    if (info.currentHp / info.stats.maxHp <= 0.25) fill.classList.add('rpg-hp-low');
+    hp.append(fill);
+    const xp = document.createElement('span');
+    xp.className = 'rpg-note';
+    xp.textContent = `経験値 ${info.xp} / 次のレベルまで ${info.nextLevelXp}`;
+    main.append(name, hpText, hp, xp);
+    card.append(image, main);
+    box.append(card);
+  }
+  select('rpg-hub-explore').disabled = !members.length;
+}
+
+async function restAtHub() {
+  try {
+    const data = await request('/api/rpg/rest', { method: 'POST', body: '{}' });
+    partyStats = data.partyStats;
+    renderHub();
+    hubStatus('休んだ。パーティ全員のHPが回復した。');
+  } catch (error) {
+    hubStatus(error.message);
+  }
+}
+
+function renderAreas() {
+  const list = select('rpg-area-list');
+  list.replaceChildren();
+  for (const area of areaDefs) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'rpg-area-card';
+    const name = document.createElement('strong');
+    name.textContent = `${area.name}　${'★'.repeat(area.stars)}`;
+    const detail = document.createElement('span');
+    detail.textContent = area.description;
+    const enemy = document.createElement('span');
+    enemy.className = 'rpg-note';
+    enemy.textContent = `${area.enemyName} ${area.minCount}〜${area.maxCount}体（敵Lv ${area.enemyLevel}）・${area.steps}歩`;
+    card.append(name, detail, enemy);
+    card.addEventListener('click', () => { void startExplore(area.id); });
+    list.append(card);
+  }
+}
+
+// 探索画面のメッセージ（雰囲気づけの仮置きテキスト）。
+const EXPLORE_LINES = [
+  '草むらがざわついている…',
+  '静かだ。このまま進もう。',
+  '遠くで何か動いた気がする…',
+  '足音を忍ばせて進む。',
+];
+
+function renderExplore(message) {
+  select('rpg-explore-area').textContent = run.areaName ?? '';
+  select('rpg-explore-progress').textContent = `進捗 ${run.step}/${run.totalSteps}`;
+  select('rpg-explore-bar-fill').style.width = `${run.totalSteps ? run.step / run.totalSteps * 100 : 0}%`;
+  select('rpg-explore-field').dataset.area = run.areaId;
+  const party = select('rpg-explore-party');
+  party.replaceChildren();
+  for (const id of run.partyIds ?? [...selected]) {
+    const info = partyStats[id];
+    if (!info) continue;
+    const chip = document.createElement('div');
+    chip.className = 'rpg-explore-chip rpg-glass';
+    const image = document.createElement('img');
+    image.className = 'rpg-explore-chip-image';
+    image.alt = '';
+    const path = portraitPath(cast[id]);
+    if (path) image.src = path;
+    else image.hidden = true;
+    const label = document.createElement('span');
+    label.textContent = `${cast[id].name} HP ${info.currentHp}/${info.stats.maxHp}`;
+    chip.append(image, label);
+    party.append(chip);
+  }
+  if (message !== undefined) select('rpg-explore-message').textContent = message;
+}
+
+async function startExplore(areaId) {
+  try {
+    const data = await request('/api/rpg/explore', {
+      method: 'POST',
+      body: JSON.stringify({ areaId }),
+    });
+    run = { ...data.run, partyIds: [...selected] };
+    renderExplore('探索をはじめた。');
+    await showScreen('rpg-explore');
+  } catch (error) {
+    hubStatus(error.message);
+  }
+}
+
+async function stepExplore() {
+  const button = select('rpg-explore-next');
+  button.disabled = true;
+  try {
+    const data = await request(`/api/rpg/explore/${run.id}/step`, { method: 'POST', body: '{}' });
+    run = { ...data.run, partyIds: run.partyIds };
+    if (data.event.type === 'encounter') {
+      renderExplore('何かが飛び出してきた！');
+      await sleep(250);
+      initBattle(data.event);
+      await showScreen('rpg-battle');
+    } else {
+      renderExplore(EXPLORE_LINES[Math.floor(Math.random() * EXPLORE_LINES.length)]);
+    }
+  } catch (error) {
+    hubStatus(error.message);
+    renderHub();
+    await showScreen('rpg-hub');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function retreatToHub() {
+  if (run) {
+    try { await request(`/api/rpg/explore/${run.id}/abandon`, { method: 'POST', body: '{}' }); } catch { /* 探索は破棄済みでもよい */ }
+    run = null;
+  }
+  renderHub();
+  await showScreen('rpg-hub');
 }
 
 function renderRoster() {
@@ -124,39 +310,29 @@ function renderRoster() {
       else if (selected.size >= 4) { status('パーティは最大4人です。'); return; }
       else selected.add(id);
       status('');
-      select('rpg-start').disabled = !selected.size;
       renderRoster();
+      // 編成はその場で専用ストアへ保存する（拠点・探索はこの保存値を正とする）。
+      void request('/api/rpg/party', {
+        method: 'PUT',
+        body: JSON.stringify({ partyIds: [...selected] }),
+      }).catch(error => status(error.message));
     });
     roster.append(card);
   }
 }
 
-async function startBattle() {
-  select('rpg-start').disabled = true;
-  try {
-    const data = await request('/api/rpg/battles', {
-      method: 'POST',
-      body: JSON.stringify({ partyIds: [...selected], enemyId: 'goblin' }),
-    });
-    battleId = data.id;
-    battle = data.battle;
-    pending = {};
-    const setup = select('rpg-setup');
-    setup.classList.add('rpg-leaving');
-    await sleep(150);
-    setup.hidden = true;
-    setup.classList.remove('rpg-leaving');
-    select('rpg-battle').hidden = false;
-    select('rpg-result').hidden = true;
-    select('rpg-log').replaceChildren();
-    targetUid = aliveUnits('enemy')[0]?.uid;
-    renderField();
-    log('ゴブリンが あらわれた！');
-    nextPrompt();
-  } catch (error) {
-    status(error.message);
-    select('rpg-start').disabled = false;
-  }
+// 戦闘画面の初期化（探索のエンカウントから呼ばれる）。
+function initBattle({ battleId: id, battle: state }) {
+  battleId = id;
+  battle = state;
+  pending = {};
+  select('rpg-result').hidden = true;
+  select('rpg-log').replaceChildren();
+  targetUid = aliveUnits('enemy')[0]?.uid;
+  renderField();
+  const foe = aliveUnits('enemy')[0];
+  log(foe ? `${foe.name}が あらわれた！` : '敵が あらわれた！');
+  nextPrompt();
 }
 
 const hpOf = unit => displayHp?.get(unit.uid) ?? unit.hp;
@@ -424,10 +600,16 @@ async function playEvents(events) {
   }
 }
 
-function showResult(data) {
+async function showResult(data) {
   const panel = select('rpg-result');
   const body = select('rpg-result-body');
   body.replaceChildren();
+  // 戦闘後のHP・経験値はサーバ側ストアが正。表示を最新にそろえる。
+  try {
+    const rpg = await request('/api/rpg');
+    partyStats = rpg.partyStats;
+  } catch { /* 表示の更新に失敗しても結果表示は続ける */ }
+  const continueButton = select('rpg-continue');
   if (battle.status === 'victory') {
     select('rpg-result-title').textContent = '勝利！';
     log(`勝利！ 経験値 ${battle.result.xpTotal} を獲得`);
@@ -439,14 +621,22 @@ function showResult(data) {
         : `${unit.name} は 経験値 ${battle.result.xpTotal} を得た`;
       body.append(line);
     }
+    const note = document.createElement('p');
+    note.textContent = 'HPは回復していない。続けるか、拠点に戻って休むか選べる。';
+    body.append(note);
+    continueButton.hidden = false;
   } else if (battle.status === 'defeat') {
     select('rpg-result-title').textContent = '敗北…';
     const line = document.createElement('p');
-    // 拠点帰還・全回復は次ステップで実装する。ここでは敗北の表示まで。
-    line.textContent = 'パーティは全滅した。（拠点への帰還と回復は次ステップで実装します）';
+    line.textContent = 'パーティは全滅した。拠点へ運ばれ、全員のHPが回復した。';
     body.append(line);
+    continueButton.hidden = true;
   } else {
     select('rpg-result-title').textContent = '戦闘終了';
+    const line = document.createElement('p');
+    line.textContent = '拠点へ逃げ帰った。';
+    body.append(line);
+    continueButton.hidden = true;
   }
   panel.hidden = false;
 }
@@ -454,8 +644,20 @@ function showResult(data) {
 select('rpg-button').addEventListener('click', openRpg);
 select('rpg-back').addEventListener('click', closeRpg);
 select('home').addEventListener('click', () => { select('rpg-view').hidden = true; });
-select('rpg-start').addEventListener('click', startBattle);
-select('rpg-again').addEventListener('click', () => { void openRpg(); });
+select('rpg-hub-party-button').addEventListener('click', () => { renderRoster(); status(''); void showScreen('rpg-setup'); });
+select('rpg-setup-done').addEventListener('click', () => { renderHub(); void showScreen('rpg-hub'); });
+select('rpg-hub-explore').addEventListener('click', () => { renderAreas(); void showScreen('rpg-areas'); });
+select('rpg-areas-back').addEventListener('click', () => { void showScreen('rpg-hub'); });
+select('rpg-hub-rest').addEventListener('click', () => { void restAtHub(); });
+select('rpg-explore-next').addEventListener('click', () => { void stepExplore(); });
+select('rpg-explore-retreat').addEventListener('click', () => { void retreatToHub(); });
+select('rpg-continue').addEventListener('click', () => { void startExplore(run?.areaId ?? 'forest'); });
+select('rpg-to-hub').addEventListener('click', () => {
+  run = null;
+  renderHub();
+  hubStatus('');
+  void showScreen('rpg-hub');
+});
 select('rpg-commands').addEventListener('click', event => {
   const type = event.target.closest('[data-command]')?.dataset.command;
   if (!type || !currentActor || resolving) return;

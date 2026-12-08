@@ -13,10 +13,12 @@ import intro from './intro.json' with { type: 'json' };
 import { loadIntimateDialogue } from './intimate-dialogue.js';
 import { createImageGenerator } from './local-diffusion.js';
 import { locationFor, locations, moveScene, plannedSceneArrival, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
-import { createBattle, createRng, resolveRound } from './rpg/battle.js';
-import { publicEnemies } from './rpg/enemies.js';
+import { createBattle, createRng, resolveRound, rollInt } from './rpg/battle.js';
+import { publicAreas, areaDefinition } from './rpg/areas.js';
+import { enemyDefinition, publicEnemies } from './rpg/enemies.js';
+import { advanceRun, createRun, settleRun } from './rpg/explore.js';
 import { createRpgProgress } from './rpg/progress.js';
-import { baseStatsFor, statsAtLevel } from './rpg/stats.js';
+import { baseStatsFor, statsAtLevel, xpForNextLevel } from './rpg/stats.js';
 import { createSessionStorage } from './session-storage.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
@@ -75,13 +77,47 @@ const sessions = createSessionStorage(db);
 const rpgProgress = createRpgProgress(db);
 // 進行中の戦闘はメモリ上にだけ持つ（再起動で消える。永続化は後続ステップ）。
 const battles = new Map();
+// 進行中の探索（歩行）もメモリ上にだけ持つ。HPと編成は rpgProgress 側が正。
+const runs = new Map();
 
 function rpgPartyStats() {
   return Object.fromEntries(Object.entries(activeCast()).map(([id, character]) => {
     const progress = rpgProgress.get(id);
-    return [id, { ...progress, stats: statsAtLevel(baseStatsFor(character), progress.level) }];
+    const stats = statsAtLevel(baseStatsFor(character), progress.level);
+    // currentHp は探索中の現在HP（未保存なら最大HP＝全快）。
+    return [id, { ...progress, stats, currentHp: progress.hp ?? stats.maxHp, nextLevelXp: xpForNextLevel(progress.level) }];
   }));
 }
+
+// 編成・出撃の共通バリデーション。登録済みキャラから重複なく1〜4人。
+function validPartyIds(partyIds, { allowEmpty = false } = {}) {
+  return Array.isArray(partyIds)
+    && (allowEmpty || partyIds.length > 0) && partyIds.length <= 4
+    && new Set(partyIds).size === partyIds.length
+    && partyIds.every(id => typeof id === 'string' && Object.hasOwn(activeCast(), id));
+}
+
+// 戦闘ユニット列を作る。現在HPは専用ストアから引き継ぐ（探索中は減ったまま）。
+function rpgPartyUnits(partyIds) {
+  return partyIds.map(id => {
+    const progress = rpgProgress.get(id);
+    return { refId: id, name: cast[id].name, level: progress.level,
+      stats: statsAtLevel(baseStatsFor(cast[id]), progress.level), hp: progress.hp };
+  });
+}
+
+function startRpgBattle(partyIds, { enemyId = 'goblin', count, enemyLevel, runId } = {}) {
+  const rng = createRng((Math.random() * 0x100000000) >>> 0);
+  const state = createBattle({ party: rpgPartyUnits(partyIds), enemyId, count, enemyLevel, rng });
+  const id = randomUUID();
+  battles.set(id, { state, rng, runId });
+  return { id, state };
+}
+
+const publicRun = run => ({
+  id: run.id, areaId: run.areaId, areaName: areaDefinition(run.areaId)?.name,
+  step: run.step, totalSteps: run.totalSteps, status: run.status,
+});
 const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 const removeCharacterSettings = db.prepare('DELETE FROM settings WHERE key IN (?, ?)');
@@ -586,31 +622,65 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/rpg') {
       if (req.method !== 'GET') throw new RequestError(405, 'この操作は利用できません。');
-      return json(res, 200, { progress: rpgProgress.all(), partyStats: rpgPartyStats(), enemies: publicEnemies() });
+      return json(res, 200, {
+        progress: rpgProgress.all(), partyStats: rpgPartyStats(), enemies: publicEnemies(),
+        areas: publicAreas(id => enemyDefinition(id)?.name), party: rpgProgress.party(),
+      });
+    }
+    if (path === '/api/rpg/party' && req.method === 'PUT') {
+      const data = await body(req);
+      if (!validPartyIds(data.partyIds, { allowEmpty: true })) {
+        throw new RequestError(400, '編成は登録済みキャラクターから最大4人を選んでください。');
+      }
+      rpgProgress.setParty(data.partyIds);
+      return json(res, 200, { party: rpgProgress.party() });
+    }
+    if (path === '/api/rpg/rest' && req.method === 'POST') {
+      // 拠点で休むと全回復する。編成済みパーティを対象にする（未編成なら全キャラ）。
+      const saved = rpgProgress.party();
+      rpgProgress.heal(saved.length ? saved : undefined);
+      return json(res, 200, { partyStats: rpgPartyStats() });
+    }
+    if (path === '/api/rpg/explore' && req.method === 'POST') {
+      const data = await body(req);
+      const area = typeof data.areaId === 'string' ? areaDefinition(data.areaId) : undefined;
+      if (!area) throw new RequestError(400, 'エリアの指定が不正です。');
+      const partyIds = rpgProgress.party().filter(id => Object.hasOwn(activeCast(), id));
+      if (!partyIds.length) throw new RequestError(400, '先にパーティを編成してください。');
+      const run = { ...createRun({ areaId: area.id, partyIds }), id: randomUUID() };
+      runs.set(run.id, { run, rng: createRng((Math.random() * 0x100000000) >>> 0) });
+      return json(res, 201, { run: publicRun(run) });
+    }
+    const exploreStep = path.match(/^\/api\/rpg\/explore\/([a-z0-9-]+)\/(step|abandon)$/u);
+    if (req.method === 'POST' && exploreStep) {
+      const entry = runs.get(exploreStep[1]);
+      if (!entry) throw new RequestError(404, '探索が見つかりません。');
+      if (exploreStep[2] === 'abandon') {
+        runs.delete(exploreStep[1]);
+        return json(res, 200, { abandoned: true });
+      }
+      if (entry.run.status !== 'exploring') throw new RequestError(409, 'この探索は進行中ではありません。');
+      const event = advanceRun(entry.run, entry.rng);
+      if (event.type !== 'encounter') return json(res, 200, { run: publicRun(entry.run), event });
+      const area = areaDefinition(entry.run.areaId);
+      const count = rollInt(entry.rng, area.minCount, area.maxCount);
+      const { id, state } = startRpgBattle(entry.run.partyIds,
+        { enemyId: area.enemyId, count, enemyLevel: area.enemyLevel, runId: entry.run.id });
+      return json(res, 200, { run: publicRun(entry.run), event: { type: 'encounter', battleId: id, battle: state } });
     }
     if (req.method === 'POST' && path === '/api/rpg/battles') {
       const data = await body(req);
-      const partyIds = data.partyIds;
-      if (!Array.isArray(partyIds) || !partyIds.length || partyIds.length > 4
-          || new Set(partyIds).size !== partyIds.length
-          || partyIds.some(id => typeof id !== 'string' || !Object.hasOwn(activeCast(), id))) {
+      if (!validPartyIds(data.partyIds)) {
         throw new RequestError(400, 'パーティは登録済みキャラクターから1〜4人を選んでください。');
       }
-      const party = partyIds.map(id => {
-        const progress = rpgProgress.get(id);
-        return { refId: id, name: cast[id].name, level: progress.level,
-          stats: statsAtLevel(baseStatsFor(cast[id]), progress.level) };
-      });
-      const rng = createRng((Math.random() * 0x100000000) >>> 0);
-      let state;
+      let started;
       try {
-        state = createBattle({ party, enemyId: typeof data.enemyId === 'string' ? data.enemyId : 'goblin', rng });
+        started = startRpgBattle(data.partyIds,
+          { enemyId: typeof data.enemyId === 'string' ? data.enemyId : 'goblin' });
       } catch {
         throw new RequestError(400, '敵の指定が不正です。');
       }
-      const id = randomUUID();
-      battles.set(id, { state, rng });
-      return json(res, 201, { id, battle: state });
+      return json(res, 201, { id: started.id, battle: started.state });
     }
     const battleCommands = path.match(/^\/api\/rpg\/battles\/([a-z0-9-]+)\/commands$/u);
     if (req.method === 'POST' && battleCommands) {
@@ -622,13 +692,30 @@ const server = createServer(async (req, res) => {
         ? data.commands : {};
       const events = resolveRound(entry.state, commands, entry.rng);
       let awards;
-      if (entry.state.status === 'victory') {
-        // 経験値はパーティ全員へ（仮置き。生存者のみ等の配分ルールは後続ステップで調整）。
-        awards = rpgProgress.award(Object.fromEntries(entry.state.units
-          .filter(u => u.side === 'party').map(u => [u.refId, entry.state.result.xpTotal])));
+      let returnedToBase = false;
+      if (entry.state.status !== 'ongoing') {
+        // 戦闘後の現在HPを専用ストアへ書き戻す（次の戦闘・探索へ引き継ぐ）。
+        const partyUnits = entry.state.units.filter(u => u.side === 'party');
+        for (const u of partyUnits) rpgProgress.setHp(u.refId, u.hp);
+        if (entry.state.status === 'victory') {
+          // 経験値はパーティ全員へ（仮置き。生存者のみ等の配分ルールは後続ステップで調整）。
+          awards = rpgProgress.award(Object.fromEntries(partyUnits.map(u => [u.refId, entry.state.result.xpTotal])));
+        }
+        if (entry.state.status === 'defeat') {
+          // 敗北時は拠点へ運ばれ、全回復して再出撃できる（設計メモの敗北の扱い）。
+          rpgProgress.heal(partyUnits.map(u => u.refId));
+          returnedToBase = true;
+        }
+        if (entry.runId) {
+          const runEntry = runs.get(entry.runId);
+          if (runEntry) {
+            if (entry.state.status === 'victory') settleRun(runEntry.run, 'victory');
+            else runs.delete(entry.runId);
+          }
+        }
+        battles.delete(battleCommands[1]);
       }
-      if (entry.state.status !== 'ongoing') battles.delete(battleCommands[1]);
-      return json(res, 200, { battle: entry.state, events, ...(awards && { awards }) });
+      return json(res, 200, { battle: entry.state, events, ...(awards && { awards }), returnedToBase });
     }
     if (path === '/api/sessions') {
       if (req.method === 'GET') {

@@ -49,15 +49,52 @@
         <button type="button" id="rpg-back">シナリオ一覧へ戻る</button>
       </div>
 
-      <div id="rpg-setup" class="rpg-panel">
-        <h2>パーティ選択（最大4人）</h2>
+      <div id="rpg-hub" class="rpg-panel">
+        <h2>冒険の拠点</h2>
         <p class="rpg-note">ステータスは探索モード専用の仮置きです。物語側の設定には影響しません。</p>
+        <div id="rpg-hub-party" class="rpg-hub-party"></div>
+        <div class="rpg-hub-actions">
+          <button type="button" id="rpg-hub-explore" class="primary">出発する（エリア選択）</button>
+          <button type="button" id="rpg-hub-party-button">パーティ編成</button>
+          <button type="button" id="rpg-hub-rest">休んで全回復</button>
+        </div>
+        <p id="rpg-hub-status" role="status"></p>
+      </div>
+
+      <div id="rpg-setup" class="rpg-panel" hidden>
+        <h2>パーティ編成（最大4人）</h2>
+        <p class="rpg-note">編成は探索モード専用ストアに保存されます。</p>
         <div id="rpg-roster" class="rpg-roster"></div>
         <div class="rpg-setup-footer">
-          <p id="rpg-enemy-info" class="rpg-note"></p>
-          <button type="button" id="rpg-start" class="primary" disabled>出撃する</button>
+          <p id="rpg-status" role="status"></p>
+          <button type="button" id="rpg-setup-done" class="primary">拠点に戻る</button>
         </div>
-        <p id="rpg-status" role="status"></p>
+      </div>
+
+      <div id="rpg-areas" class="rpg-panel" hidden>
+        <h2>エリア選択</h2>
+        <p class="rpg-note">難易度（★）と敵の強さは仮置きの調整です。敵は当面ゴブリンのみです。</p>
+        <div id="rpg-area-list" class="rpg-area-list"></div>
+        <div class="rpg-setup-footer">
+          <span></span>
+          <button type="button" id="rpg-areas-back">拠点に戻る</button>
+        </div>
+      </div>
+
+      <div id="rpg-explore" hidden>
+        <div class="rpg-field" id="rpg-explore-field">
+          <div class="rpg-explore-head rpg-glass">
+            <strong id="rpg-explore-area"></strong>
+            <span id="rpg-explore-progress"></span>
+          </div>
+          <div class="rpg-explore-bar"><div class="rpg-explore-bar-fill" id="rpg-explore-bar-fill"></div></div>
+          <div class="rpg-explore-party" id="rpg-explore-party"></div>
+          <div class="rpg-explore-message rpg-glass" id="rpg-explore-message"></div>
+        </div>
+        <div class="rpg-explore-actions">
+          <button type="button" id="rpg-explore-next" class="primary">進む</button>
+          <button type="button" id="rpg-explore-retreat">拠点に戻る</button>
+        </div>
       </div>
 
       <div id="rpg-battle" hidden>
@@ -81,7 +118,10 @@
         <div class="rpg-result rpg-panel" id="rpg-result" hidden>
           <h2 id="rpg-result-title"></h2>
           <div id="rpg-result-body"></div>
-          <button type="button" id="rpg-again" class="primary">パーティ選択へ戻る</button>
+          <div class="rpg-result-actions">
+            <button type="button" id="rpg-continue" class="primary">探索を続ける</button>
+            <button type="button" id="rpg-to-hub">拠点に戻る</button>
+          </div>
         </div>
       </div>
     </section>

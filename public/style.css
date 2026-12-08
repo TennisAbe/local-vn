@@ -320,6 +320,46 @@ dialog::backdrop { background: #080c10bb; }
 .rpg-setup-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .rpg-leaving { transition: opacity 150ms ease-out, transform 150ms ease-out; opacity: 0; transform: translateY(-12px); }
 
+/* 拠点：パーティ状態カードと導線ボタン。 */
+.rpg-hub-party { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 16px 0; }
+.rpg-status-card {
+  display: flex; gap: 12px; align-items: center; padding: 12px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.rpg-status-image { height: 84px; max-width: 72px; object-fit: contain; outline: 1px solid rgb(0 0 0 / .1); outline-offset: -1px; }
+.rpg-status-main { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
+.rpg-status-hp { color: var(--ink); text-shadow: none; }
+.rpg-hub-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+
+/* エリア選択：エリアごとのカード。 */
+.rpg-area-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 16px 0; }
+.rpg-area-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  padding: 14px; border-radius: 8px; text-align: left; min-height: 0;
+}
+
+/* 探索：フィールド内に進捗・パーティ・メッセージを置く（探索モックアップの構成）。 */
+#rpg-explore-field[data-area="schoolyard"] { background: radial-gradient(ellipse at 72% 12%, #4a5d3a 0%, #2a3626 52%, #141a12 100%); }
+#rpg-explore-field[data-area="cave"] { background: radial-gradient(ellipse at 72% 12%, #3d3a55 0%, #232233 52%, #100f18 100%); }
+.rpg-explore-head {
+  position: absolute; top: 16px; left: 16px; display: flex; gap: 14px; align-items: baseline;
+  padding: 10px 14px; font-size: 14px;
+}
+.rpg-explore-bar {
+  position: absolute; top: 66px; left: 16px; right: 16px; height: 8px;
+  border-radius: 4px; background: rgb(0 0 0 / .5); overflow: hidden;
+}
+.rpg-explore-bar-fill { height: 100%; background: var(--gold); transition: width 250ms ease-out; }
+.rpg-explore-party { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 8px; flex-wrap: wrap; max-width: 52%; }
+.rpg-explore-chip { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; }
+.rpg-explore-chip-image { height: 40px; max-width: 36px; object-fit: contain; outline: 1px solid rgb(255 255 255 / .1); outline-offset: -1px; }
+.rpg-explore-message {
+  position: absolute; right: 16px; bottom: 16px; width: min(400px, calc(100% - 32px));
+  padding: 12px 16px; line-height: 1.7;
+}
+.rpg-explore-actions { display: flex; gap: 10px; margin-top: 12px; }
+.rpg-result-actions { display: flex; gap: 10px; margin-top: 12px; }
+
 .rpg-field {
   position: relative; min-height: 540px; border-radius: 24px; overflow: hidden;
   border: 1px solid var(--line);
@@ -440,10 +480,11 @@ dialog::backdrop { background: #080c10bb; }
 }
 @media (hover: hover) {
   .rpg-card:hover:not(:disabled) { border-color: var(--gold); }
+  .rpg-area-card:hover:not(:disabled) { border-color: var(--gold); }
   .rpg-enemy:hover .rpg-sprite { filter: drop-shadow(0 0 5px rgb(240 235 226 / .5)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rpg-unit, .rpg-hp-fill { transition: none; }
+  .rpg-unit, .rpg-hp-fill, .rpg-explore-bar-fill { transition: none; }
   .rpg-panel, .rpg-field, .rpg-commands, .rpg-result p { animation: none; }
   .rpg-hit { animation: none; }
   .rpg-dash-right, .rpg-dash-left { transform: none; }

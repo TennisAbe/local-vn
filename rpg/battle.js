@@ -2,7 +2,7 @@
 // ダメージ計算はすべてアプリ側の決定論的計算で、乱数は rng として注入する
 // （テストではシード固定、本番ではサーバがシードを渡す）。
 // 数値・計算式は設計メモの仮置き：ダメージ = 攻撃力 − 防御力 ＋ 乱数±2。
-import { enemyDefinition } from './enemies.js';
+import { enemyAtLevel, enemyDefinition } from './enemies.js';
 import { SKILL_MAX_USES, SKILL_POWER } from './stats.js';
 
 // にげるの成功率（仮置き）。
@@ -24,26 +24,31 @@ export function rollInt(rng, min, max) {
   return min + Math.floor(rng() * (max - min + 1));
 }
 
-function unit(uid, side, refId, name, stats, level) {
+function unit(uid, side, refId, name, stats, level, currentHp) {
+  // 探索中のHPは戦闘をまたいで引き継ぐ。currentHp 省略時は全快から始まる。
+  const hp = Math.max(0, Math.min(currentHp ?? stats.maxHp, stats.maxHp));
   return {
     uid, side, refId, name, level,
-    maxHp: stats.maxHp, hp: stats.maxHp,
-    atk: stats.atk, def: stats.def, spd: stats.spd,
-    defending: false, skillUses: SKILL_MAX_USES, alive: true,
+    maxHp: stats.maxHp, hp,
+    atk: stats.atk, def: stats.def, spd: stats.spd, xp: stats.xp ?? 0,
+    defending: false, skillUses: SKILL_MAX_USES, alive: hp > 0,
   };
 }
 
-// party: [{ refId, name, level, stats }]（ステータスは呼び出し側がレベル補正済みで渡す）
+// party: [{ refId, name, level, stats, hp? }]（ステータスは呼び出し側がレベル補正済みで渡す。
+// hp は探索中の現在HPで、戦闘開始時に引き継ぐ）
 // 敵は敵定義から count 体を生成する。count 省略時は定義の minCount〜maxCount を rng で抽選。
-export function createBattle({ party, enemyId, count, rng }) {
+// enemyLevel はエリア難易度による補正（仮置き。enemies.js の enemyAtLevel）。
+export function createBattle({ party, enemyId, count, rng, enemyLevel = 1 }) {
   const definition = enemyDefinition(enemyId);
   if (!definition) throw new Error(`未定義の敵です: ${enemyId}`);
   if (!party.length || party.length > 4) throw new Error('パーティは1〜4人で指定してください。');
+  const enemyStats = enemyAtLevel(definition, enemyLevel);
   const enemyCount = count ?? rollInt(rng, definition.minCount, definition.maxCount);
   const units = [
-    ...party.map(member => unit(`party:${member.refId}`, 'party', member.refId, member.name, member.stats, member.level)),
+    ...party.map(member => unit(`party:${member.refId}`, 'party', member.refId, member.name, member.stats, member.level, member.hp)),
     ...Array.from({ length: enemyCount }, (_, index) =>
-      unit(`enemy:${index}`, 'enemy', definition.id, definition.name, definition, undefined)),
+      unit(`enemy:${index}`, 'enemy', definition.id, definition.name, enemyStats, enemyLevel)),
   ];
   return { status: 'ongoing', round: 1, enemyId, units, result: null };
 }
@@ -77,7 +82,7 @@ function strike(state, events, rng, source, target, { skill = false } = {}) {
 function finishIfEnded(state, events) {
   if (!alive(state, 'enemy').length) {
     const xpTotal = state.units.filter(u => u.side === 'enemy')
-      .reduce((sum, u) => sum + (enemyDefinition(u.refId)?.xp ?? 0), 0);
+      .reduce((sum, u) => sum + u.xp, 0);
     state.status = 'victory';
     state.result = { xpTotal };
     events.push({ type: 'victory', xpTotal });
