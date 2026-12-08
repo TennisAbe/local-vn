@@ -18,7 +18,8 @@ import { publicAreas, areaDefinition } from './rpg/areas.js';
 import { enemyDefinition, publicEnemies } from './rpg/enemies.js';
 import { advanceRun, createRun, settleRun } from './rpg/explore.js';
 import { createRpgProgress } from './rpg/progress.js';
-import { baseStatsFor, statsAtLevel, xpForNextLevel } from './rpg/stats.js';
+import { publicSkillTree } from './rpg/skilltree.js';
+import { applySkillEffects, baseStatsFor, SKILL, statsAtLevel, xpForNextLevel } from './rpg/stats.js';
 import { createSessionStorage } from './session-storage.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
@@ -83,9 +84,12 @@ const runs = new Map();
 function rpgPartyStats() {
   return Object.fromEntries(Object.entries(activeCast()).map(([id, character]) => {
     const progress = rpgProgress.get(id);
-    const stats = statsAtLevel(baseStatsFor(character), progress.level);
-    // currentHp は探索中の現在HP（未保存なら最大HP＝全快）。
-    return [id, { ...progress, stats, currentHp: progress.hp ?? stats.maxHp, nextLevelXp: xpForNextLevel(progress.level) }];
+    const skills = rpgProgress.skills(id);
+    // スキルツリーの解放効果（ステップ5）をレベル補正後のステータスへ反映する。
+    const stats = applySkillEffects(statsAtLevel(baseStatsFor(character), progress.level), skills.unlocked);
+    // currentHp / currentMp は探索中の現在値（未保存なら最大値＝全快）。
+    return [id, { ...progress, ...skills, stats, currentHp: progress.hp ?? stats.maxHp,
+      currentMp: progress.mp ?? stats.maxMp, nextLevelXp: xpForNextLevel(progress.level) }];
   }));
 }
 
@@ -98,11 +102,14 @@ function validPartyIds(partyIds, { allowEmpty = false } = {}) {
 }
 
 // 戦闘ユニット列を作る。現在HPは専用ストアから引き継ぐ（探索中は減ったまま）。
+// ステータスとスキル強化（bonuses）はツリー解放込みの実効値で渡す。
 function rpgPartyUnits(partyIds) {
   return partyIds.map(id => {
     const progress = rpgProgress.get(id);
-    return { refId: id, name: cast[id].name, level: progress.level,
-      stats: statsAtLevel(baseStatsFor(cast[id]), progress.level), hp: progress.hp };
+    const stats = applySkillEffects(
+      statsAtLevel(baseStatsFor(cast[id]), progress.level), rpgProgress.skills(id).unlocked);
+    return { refId: id, name: cast[id].name, level: progress.level, stats, hp: progress.hp, mp: progress.mp,
+      bonuses: { skillPower: stats.skillPowerBonus } };
   });
 }
 
@@ -625,6 +632,28 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         progress: rpgProgress.all(), partyStats: rpgPartyStats(), enemies: publicEnemies(),
         areas: publicAreas(id => enemyDefinition(id)?.name), party: rpgProgress.party(),
+        skillTree: publicSkillTree(), skill: { ...SKILL },
+      });
+    }
+    if (path === '/api/rpg/skills/unlock' && req.method === 'POST') {
+      const data = await body(req);
+      if (typeof data.characterId !== 'string' || !Object.hasOwn(activeCast(), data.characterId)
+          || typeof data.nodeId !== 'string') {
+        throw new RequestError(400, 'キャラクターとスキルの指定が不正です。');
+      }
+      const result = rpgProgress.unlockSkill(data.characterId, data.nodeId);
+      if (!result.ok) {
+        const messages = {
+          'unknown-node': 'スキルの指定が不正です。',
+          'already-unlocked': 'すでに解放済みです。',
+          'locked': '前提スキルを先に解放してください。',
+          'insufficient-sp': 'SPが不足しています。',
+        };
+        throw new RequestError(400, messages[result.reason] ?? '解放できませんでした。');
+      }
+      return json(res, 200, {
+        characterId: data.characterId, sp: result.sp, unlocked: result.unlocked,
+        partyStats: rpgPartyStats(),
       });
     }
     if (path === '/api/rpg/party' && req.method === 'PUT') {
@@ -694,9 +723,12 @@ const server = createServer(async (req, res) => {
       let awards;
       let returnedToBase = false;
       if (entry.state.status !== 'ongoing') {
-        // 戦闘後の現在HPを専用ストアへ書き戻す（次の戦闘・探索へ引き継ぐ）。
+        // 戦闘後の現在HP・現在MPを専用ストアへ書き戻す（次の戦闘・探索へ引き継ぐ）。
         const partyUnits = entry.state.units.filter(u => u.side === 'party');
-        for (const u of partyUnits) rpgProgress.setHp(u.refId, u.hp);
+        for (const u of partyUnits) {
+          rpgProgress.setHp(u.refId, u.hp);
+          rpgProgress.setMp(u.refId, u.mp);
+        }
         if (entry.state.status === 'victory') {
           // 経験値はパーティ全員へ（仮置き。生存者のみ等の配分ルールは後続ステップで調整）。
           awards = rpgProgress.award(Object.fromEntries(partyUnits.map(u => [u.refId, entry.state.result.xpTotal])));

@@ -7,7 +7,7 @@ export const enemies = {
     name: 'ゴブリン',
     maxHp: 30,
     atk: 8,
-    def: 0,
+    def: 8,
     spd: 5,
     xp: 10,
     sprite: '/rpg/goblin-sprite.png',
@@ -22,13 +22,14 @@ export function enemyDefinition(id) {
   return enemies[id];
 }
 
-// エリア難易度用の敵レベル補正（仮置き）：レベルが1上がるごとに HP+6・攻撃+2・経験値+5。
+// エリア難易度用の敵レベル補正（仮置き）：レベルが1上がるごとに HP+6・攻撃+2・防御+1・経験値+5。
 export function enemyAtLevel(definition, level = 1) {
   const steps = Math.max(0, level - 1);
   return {
     ...definition, level,
     maxHp: definition.maxHp + steps * 6,
     atk: definition.atk + steps * 2,
+    def: (definition.def ?? 0) + steps * 1,
     xp: definition.xp + steps * 5,
   };
 }

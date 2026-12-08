@@ -47,7 +47,7 @@ test('探索の生成はエリアとパーティを検証する', () => {
 test('戦闘は探索中の現在HPを引き継ぎ、敵レベルで敵が強くなる', () => {
   const member = (refId, hp) => ({
     refId, name: refId, level: 1, hp,
-    stats: { maxHp: 100, atk: 20, def: 0, spd: 10 },
+    stats: { maxHp: 100, atk: 20, def: 12, spd: 10, maxMp: 10 },
   });
   const state = createBattle({
     party: [member('hero', 40), member('downed', 0)],

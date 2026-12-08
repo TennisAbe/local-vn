@@ -338,6 +338,53 @@ dialog::backdrop { background: #080c10bb; }
   padding: 14px; border-radius: 8px; text-align: left; min-height: 0;
 }
 
+/* スキルツリー（ステップ5）：左にキャラタブ・中央に3分岐ツリー・右に詳細
+   （スキルツリーのモックアップ構成）。詳細の差し替えはメニュー相当 250ms で
+   transform-origin をツリー側（左）に取る。ツリーの論理座標は 300x520。 */
+.rpg-skills-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.rpg-skills-head h2 { margin: 0; }
+.rpg-skills-sp { font-size: 14px; }
+.rpg-skills-sp strong { color: var(--gold); font-size: 22px; margin-left: 6px; }
+.rpg-skills-body { display: grid; grid-template-columns: 136px minmax(0, 1fr) 268px; gap: 14px; margin: 14px 0; align-items: start; }
+.rpg-skills-tabs { display: flex; flex-direction: column; gap: 8px; max-height: 560px; overflow-y: auto; overscroll-behavior: contain; }
+.rpg-skills-tab { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; border-radius: 12px; min-height: 0; }
+.rpg-skills-tab-image { height: 64px; max-width: 100%; object-fit: contain; outline: 1px solid rgb(0 0 0 / .1); outline-offset: -1px; }
+.rpg-tree-legend { display: flex; gap: 8px; justify-content: center; margin-bottom: 8px; }
+.rpg-tree-chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.rpg-tree-chip.rpg-branch-attack { border-color: #e0654f; color: #f0a08e; }
+.rpg-tree-chip.rpg-branch-defense { border-color: #7fc96b; color: #a9dd9c; }
+.rpg-tree-chip.rpg-branch-ougi { border-color: #ffb347; color: #ffb347; }
+.rpg-tree-canvas { position: relative; width: 100%; max-width: 540px; margin: 0 auto; aspect-ratio: 300 / 520; }
+.rpg-tree-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rpg-tree-lines line { stroke: rgb(240 235 226 / .25); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.rpg-tree-lines line.rpg-line-on { stroke: var(--gold); }
+.rpg-node {
+  position: absolute; width: 78px; height: 78px; margin: -39px 0 0 -39px;
+  border-radius: 50%; padding: 6px; font-size: 11px; line-height: 1.35;
+  display: grid; place-items: center; text-align: center; background: var(--surface);
+}
+.rpg-node.rpg-branch-attack { border-color: rgb(224 101 79 / .65); }
+.rpg-node.rpg-branch-defense { border-color: rgb(127 201 107 / .65); }
+.rpg-node.rpg-branch-ougi { border-color: rgb(255 179 71 / .65); }
+.rpg-node-unlocked { border-color: var(--gold); color: var(--gold); box-shadow: 0 0 12px rgb(214 188 139 / .35); }
+.rpg-node-locked { opacity: .45; }
+.rpg-node-selected { outline: 2px solid var(--gold); outline-offset: 2px; }
+.rpg-node-root { border: 1px solid var(--gold); color: var(--gold); font-size: 12px; }
+.rpg-node-caption { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--muted); pointer-events: none; white-space: nowrap; }
+.rpg-skills-detail { padding: 14px; display: flex; flex-direction: column; gap: 7px; transform-origin: left center; }
+.rpg-skills-detail h3 { margin: 0; font-size: 17px; }
+.rpg-skills-detail p { margin: 0; }
+.rpg-detail-meta { color: var(--gold); font-size: 13px; }
+.rpg-detail-cond-title { font-weight: 700; margin-top: 6px; }
+.rpg-detail-cond, .rpg-detail-state { font-size: 13px; }
+.rpg-unlock-button { margin-top: 8px; }
+.rpg-pop { animation: rpg-menu-in 250ms ease-out; }
+@media (max-width: 960px) {
+  .rpg-skills-body { grid-template-columns: 1fr; }
+  .rpg-skills-tabs { flex-direction: row; max-height: none; overflow-x: auto; overflow-y: hidden; }
+  .rpg-skills-tab { min-width: 104px; }
+}
+
 /* 探索：フィールド内に進捗・パーティ・メッセージを置く（探索モックアップの構成）。 */
 #rpg-explore-field[data-area="schoolyard"] { background: radial-gradient(ellipse at 72% 12%, #4a5d3a 0%, #2a3626 52%, #141a12 100%); }
 #rpg-explore-field[data-area="cave"] { background: radial-gradient(ellipse at 72% 12%, #3d3a55 0%, #232233 52%, #100f18 100%); }
@@ -396,6 +443,7 @@ dialog::backdrop { background: #080c10bb; }
 }
 .rpg-unit-name, .rpg-hp-text { font-size: 12px; text-shadow: 0 1px 3px rgb(0 0 0 / .85); }
 .rpg-hp-text { font-size: 11px; color: #d8dcd9; }
+.rpg-mp-text { font-size: 11px; color: #a8c8e8; text-shadow: 0 1px 3px rgb(0 0 0 / .85); }
 .rpg-sprite { width: 98px; height: 104px; image-rendering: pixelated; outline: 1px solid rgb(255 255 255 / .1); outline-offset: -1px; }
 .rpg-ally-image { height: 148px; max-width: 108px; object-fit: contain; outline: 1px solid rgb(255 255 255 / .1); outline-offset: -1px; }
 .rpg-hp { width: 100%; min-width: 86px; height: 7px; border-radius: 4px; background: rgb(0 0 0 / .5); overflow: hidden; }
@@ -482,10 +530,12 @@ dialog::backdrop { background: #080c10bb; }
   .rpg-card:hover:not(:disabled) { border-color: var(--gold); }
   .rpg-area-card:hover:not(:disabled) { border-color: var(--gold); }
   .rpg-enemy:hover .rpg-sprite { filter: drop-shadow(0 0 5px rgb(240 235 226 / .5)); }
+  .rpg-skills-tab:hover:not(:disabled) { border-color: var(--gold); }
+  .rpg-node:hover:not(:disabled) { filter: brightness(1.3); }
 }
 @media (prefers-reduced-motion: reduce) {
   .rpg-unit, .rpg-hp-fill, .rpg-explore-bar-fill { transition: none; }
-  .rpg-panel, .rpg-field, .rpg-commands, .rpg-result p { animation: none; }
+  .rpg-panel, .rpg-field, .rpg-commands, .rpg-result p, .rpg-pop { animation: none; }
   .rpg-hit { animation: none; }
   .rpg-dash-right, .rpg-dash-left { transform: none; }
   .rpg-damage, .rpg-embers i, .rpg-shake, .rpg-shake-strong { animation: none; }

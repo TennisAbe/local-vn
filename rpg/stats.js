@@ -1,27 +1,48 @@
 // RPGモードの味方ステータス（すべてゲーム独自の仮置き。設定資料の数値ではない）。
 // 設計メモの仮置き表にあるキャラは名前で上書きし、それ以外は既定値を使う。
 // TODO: キャラごとの素早さは設計メモに無いため一律の仮置き。バランス調整は実プレイ後に行う。
-export const DEFAULT_BASE = { maxHp: 100, atk: 20, def: 0, spd: 10 };
+import { skillEffectsFor } from './skilltree.js';
+
+export const DEFAULT_BASE = { maxHp: 100, atk: 20, def: 12, spd: 10, maxMp: 10 };
 
 const BASE_BY_NAME = {
-  'ミカド': { maxHp: 120, atk: 25, def: 0, spd: 10 },
-  'ホムラ': { maxHp: 100, atk: 20, def: 0, spd: 14 },
-  'アエラ': { maxHp: 80, atk: 18, def: 0, spd: 12 },
+  'ミカド': { maxHp: 120, atk: 25, def: 14, spd: 10, maxMp: 12 },
+  'ホムラ': { maxHp: 100, atk: 20, def: 12, spd: 14, maxMp: 10 },
+  'アエラ': { maxHp: 80, atk: 18, def: 10, spd: 12, maxMp: 14 },
 };
 
-// スキル（強撃・仮）の1戦闘あたりの使用回数上限＝コスト。
-export const SKILL_MAX_USES = 2;
-// スキルの威力倍率（通常攻撃の攻撃力に対する倍率）。
-export const SKILL_POWER = 1.5;
+// 通常攻撃も「威力のある技」として扱い、技と同じ計算式でダメージを出す（battle.js）。
+export const ATTACK_POWER = 50;
+// 技（全員共通の仮置き「強撃（仮）」）。使用回数制限はなく、MPを消費して使う。
+// キャラごとの固有技・固有効果はユーザー指示で後日検討するため、今回は共通のまま。
+export const SKILL = { name: '強撃（仮）', power: 90, mpCost: 4 };
 
 export function baseStatsFor(character) {
   return { ...DEFAULT_BASE, ...(BASE_BY_NAME[character.name] ?? {}) };
 }
 
-// レベルアップ成長（仮置き）：レベルが1上がるごとに HP+10・攻撃+2。
+// レベルアップ成長（仮置き）：レベルが1上がるごとに HP+10・攻撃+2・防御+1・MP+2。
 export function statsAtLevel(base, level) {
   const steps = Math.max(0, level - 1);
-  return { ...base, maxHp: base.maxHp + steps * 10, atk: base.atk + steps * 2 };
+  return {
+    ...base,
+    maxHp: base.maxHp + steps * 10,
+    atk: base.atk + steps * 2,
+    def: (base.def ?? 0) + steps * 1,
+    maxMp: (base.maxMp ?? 0) + steps * 2,
+  };
+}
+
+// スキルツリーの解放効果をステータスへ反映する（ステップ5）。
+// ステータス加算は maxHp/atk/def/spd/maxMp へ直接足し、技威力の加算分は
+// skillPowerBonus として分けて返す（battle.js が技の基礎威力へ足す）。
+export function applySkillEffects(stats, unlockedIds) {
+  const result = { ...stats, skillPowerBonus: 0 };
+  for (const effect of skillEffectsFor(unlockedIds)) {
+    if (effect.kind === 'stat') result[effect.stat] = (result[effect.stat] ?? 0) + effect.value;
+    else if (effect.kind === 'skillPower') result.skillPowerBonus += effect.value;
+  }
+  return result;
 }
 
 // レベル level から次のレベルまでに必要な経験値（仮置き）。

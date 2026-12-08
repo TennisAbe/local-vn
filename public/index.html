@@ -56,6 +56,7 @@
         <div class="rpg-hub-actions">
           <button type="button" id="rpg-hub-explore" class="primary">出発する（エリア選択）</button>
           <button type="button" id="rpg-hub-party-button">パーティ編成</button>
+          <button type="button" id="rpg-hub-skills">スキルツリー</button>
           <button type="button" id="rpg-hub-rest">休んで全回復</button>
         </div>
         <p id="rpg-hub-status" role="status"></p>
@@ -78,6 +79,23 @@
         <div class="rpg-setup-footer">
           <span></span>
           <button type="button" id="rpg-areas-back">拠点に戻る</button>
+        </div>
+      </div>
+
+      <div id="rpg-skills" class="rpg-panel" hidden>
+        <div class="rpg-skills-head">
+          <h2>スキルツリー</h2>
+          <p class="rpg-skills-sp">所持SP <strong id="rpg-skills-sp">0</strong></p>
+        </div>
+        <p class="rpg-note">SPとツリー構成は仮置きです（レベルアップで SP +3）。解放できるのは原作の技ではなく、効果を表すシステム強化です。</p>
+        <div class="rpg-skills-body">
+          <div class="rpg-skills-tabs" id="rpg-skills-tabs" aria-label="キャラクター"></div>
+          <div class="rpg-skills-tree" id="rpg-skills-tree"></div>
+          <div class="rpg-skills-detail rpg-glass" id="rpg-skills-detail"></div>
+        </div>
+        <div class="rpg-setup-footer">
+          <p id="rpg-skills-status" role="status"></p>
+          <button type="button" id="rpg-skills-back">拠点に戻る</button>
         </div>
       </div>
 
@@ -107,7 +125,7 @@
             <p class="rpg-actor" id="rpg-actor"></p>
             <div class="rpg-command-buttons">
               <button type="button" data-command="attack">こうげき</button>
-              <button type="button" data-command="skill" id="rpg-skill">スキル（仮）</button>
+              <button type="button" data-command="skill" id="rpg-skill">強撃（仮）</button>
               <button type="button" data-command="defend">ぼうぎょ</button>
               <button type="button" data-command="flee">にげる</button>
             </div>

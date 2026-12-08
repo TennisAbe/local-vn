@@ -44,6 +44,10 @@ let cast = {};
 let partyStats = {};
 let enemyDefs = [];
 let areaDefs = [];
+let skillTreeDef = null;
+let skillInfo = null;
+let skillsCharId = null;
+let skillsNodeId = null;
 let selected = new Set();
 let run = null;
 let battleId;
@@ -57,7 +61,7 @@ let displayHp;
 
 // RPG内のサブ画面（拠点／編成／エリア選択／探索／戦闘）の切り替え。
 // 退場は 150ms・-12px（モーショントークン）、入場は各パネルのCSSアニメーション。
-const SCREEN_IDS = ['rpg-hub', 'rpg-setup', 'rpg-areas', 'rpg-explore', 'rpg-battle'];
+const SCREEN_IDS = ['rpg-hub', 'rpg-setup', 'rpg-areas', 'rpg-skills', 'rpg-explore', 'rpg-battle'];
 let currentScreen = null;
 
 async function showScreen(id) {
@@ -98,6 +102,8 @@ async function refreshRpgData() {
   partyStats = rpg.partyStats;
   enemyDefs = rpg.enemies;
   areaDefs = rpg.areas;
+  skillTreeDef = rpg.skillTree;
+  skillInfo = rpg.skill;
   return rpg;
 }
 
@@ -153,7 +159,7 @@ function renderHub() {
     name.textContent = `${cast[id].name}　Lv ${info.level}`;
     const hpText = document.createElement('span');
     hpText.className = 'rpg-hp-text rpg-status-hp';
-    hpText.textContent = `HP ${info.currentHp}/${info.stats.maxHp}`;
+    hpText.textContent = `HP ${info.currentHp}/${info.stats.maxHp}　MP ${info.currentMp}/${info.stats.maxMp}`;
     const hp = document.createElement('div');
     hp.className = 'rpg-hp';
     const fill = document.createElement('div');
@@ -163,7 +169,7 @@ function renderHub() {
     hp.append(fill);
     const xp = document.createElement('span');
     xp.className = 'rpg-note';
-    xp.textContent = `経験値 ${info.xp} / 次のレベルまで ${info.nextLevelXp}`;
+    xp.textContent = `経験値 ${info.xp} / 次のレベルまで ${info.nextLevelXp}　SP ${info.sp ?? 0}`;
     main.append(name, hpText, hp, xp);
     card.append(image, main);
     box.append(card);
@@ -321,6 +327,230 @@ function renderRoster() {
   }
 }
 
+// スキルツリー（ステップ5）：モックアップの構成（左にキャラタブ、中央に
+// 3分岐ツリー、右に選択中ノードの詳細）。ツリー定義とSP・解放状態はサーバが正で、
+// ここは表示と解放リクエストだけを行う。配置座標は viewBox 300x520 の論理座標。
+const TREE_COLUMNS = { attack: 50, defense: 150, ougi: 250 };
+const TREE_ROW_Y = { 1: 392, 2: 306, 3: 220, 4: 134, 5: 48 };
+const TREE_ROOT = { x: 150, y: 478 };
+const skillNodeDef = id => skillTreeDef?.nodes.find(node => node.id === id);
+const skillBranchName = id => skillTreeDef?.branches.find(branch => branch.id === id)?.name ?? '';
+
+function skillsStatus(message) {
+  select('rpg-skills-status').textContent = message;
+}
+
+function openSkills() {
+  const candidates = [...selected].filter(id => partyStats[id]);
+  if (!skillsCharId || !partyStats[skillsCharId]) {
+    skillsCharId = candidates[0] ?? Object.keys(partyStats)[0] ?? null;
+  }
+  if (!skillsNodeId || !skillNodeDef(skillsNodeId)) skillsNodeId = skillTreeDef?.nodes[0]?.id ?? null;
+  renderSkills();
+  skillsStatus('');
+  void showScreen('rpg-skills');
+}
+
+function renderSkills() {
+  renderSkillTabs();
+  renderSkillTree();
+  renderSkillDetail(false);
+  const info = partyStats[skillsCharId];
+  select('rpg-skills-sp').textContent = info?.sp ?? 0;
+}
+
+function renderSkillTabs() {
+  const box = select('rpg-skills-tabs');
+  box.replaceChildren();
+  for (const [id, character] of Object.entries(cast)) {
+    if (character.hidden || !partyStats[id]) continue;
+    const info = partyStats[id];
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'rpg-skills-tab';
+    tab.classList.toggle('rpg-selected', id === skillsCharId);
+    tab.setAttribute('aria-pressed', String(id === skillsCharId));
+    const image = document.createElement('img');
+    image.className = 'rpg-skills-tab-image';
+    image.alt = '';
+    const path = portraitPath(character);
+    if (path) image.src = path;
+    else image.hidden = true;
+    const name = document.createElement('strong');
+    name.textContent = character.name;
+    const sub = document.createElement('span');
+    sub.className = 'rpg-note';
+    sub.textContent = `Lv ${info.level}・SP ${info.sp ?? 0}`;
+    tab.append(image, name, sub);
+    tab.addEventListener('click', () => {
+      skillsCharId = id;
+      renderSkills();
+    });
+    box.append(tab);
+  }
+}
+
+function renderSkillTree() {
+  const box = select('rpg-skills-tree');
+  box.replaceChildren();
+  if (!skillTreeDef || !skillsCharId) return;
+  const unlocked = new Set(partyStats[skillsCharId]?.unlocked ?? []);
+
+  const legend = document.createElement('div');
+  legend.className = 'rpg-tree-legend';
+  for (const branch of skillTreeDef.branches) {
+    const chip = document.createElement('span');
+    chip.className = `rpg-tree-chip rpg-branch-${branch.id}`;
+    chip.textContent = branch.name;
+    legend.append(chip);
+  }
+  box.append(legend);
+
+  const canvas = document.createElement('div');
+  canvas.className = 'rpg-tree-canvas';
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 300 520');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.classList.add('rpg-tree-lines');
+  const position = node => ({ x: TREE_COLUMNS[node.branch], y: TREE_ROW_Y[node.depth] });
+  const addLine = (from, to, on) => {
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', from.x); line.setAttribute('y1', from.y);
+    line.setAttribute('x2', to.x); line.setAttribute('y2', to.y);
+    if (on) line.classList.add('rpg-line-on');
+    svg.append(line);
+  };
+  for (const node of skillTreeDef.nodes) {
+    const at = position(node);
+    if (!node.requires.length) addLine(at, TREE_ROOT, unlocked.has(node.id));
+    for (const reqId of node.requires) {
+      addLine(at, position(skillNodeDef(reqId)), unlocked.has(reqId) && unlocked.has(node.id));
+    }
+  }
+  canvas.append(svg);
+
+  const root = document.createElement('div');
+  root.className = 'rpg-node rpg-node-root';
+  root.style.left = `${TREE_ROOT.x / 300 * 100}%`;
+  root.style.top = `${TREE_ROOT.y / 520 * 100}%`;
+  root.textContent = '基礎';
+  canvas.append(root);
+
+  for (const node of skillTreeDef.nodes) {
+    const at = position(node);
+    const state = unlocked.has(node.id) ? 'unlocked'
+      : node.requires.every(id => unlocked.has(id)) ? 'available' : 'locked';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `rpg-node rpg-branch-${node.branch} rpg-node-${state}`;
+    if (node.id === skillsNodeId) button.classList.add('rpg-node-selected');
+    button.style.left = `${at.x / 300 * 100}%`;
+    button.style.top = `${at.y / 520 * 100}%`;
+    button.textContent = node.name;
+    button.setAttribute('aria-label',
+      `${node.name}（${skillBranchName(node.branch)}、必要SP ${node.cost}、${state === 'unlocked' ? '解放済み' : state === 'available' ? '解放可能' : '前提未解放'}）`);
+    button.addEventListener('click', () => {
+      skillsNodeId = node.id;
+      renderSkillTree();
+      renderSkillDetail(true);
+    });
+    canvas.append(button);
+    const caption = document.createElement('span');
+    caption.className = 'rpg-node-caption';
+    caption.style.left = `${at.x / 300 * 100}%`;
+    caption.style.top = `${(at.y + 46) / 520 * 100}%`;
+    caption.textContent = state === 'unlocked' ? '解放済み' : `SP ${node.cost}`;
+    canvas.append(caption);
+  }
+  box.append(canvas);
+}
+
+function renderSkillDetail(animate) {
+  const panel = select('rpg-skills-detail');
+  panel.replaceChildren();
+  const node = skillNodeDef(skillsNodeId);
+  const info = partyStats[skillsCharId];
+  if (!node || !info) {
+    const line = document.createElement('p');
+    line.className = 'rpg-note';
+    line.textContent = 'ノードを選んでください。';
+    panel.append(line);
+    return;
+  }
+  const unlocked = new Set(info.unlocked ?? []);
+  const isUnlocked = unlocked.has(node.id);
+  const prereqsMet = node.requires.every(id => unlocked.has(id));
+  const canUnlock = !isUnlocked && prereqsMet && info.sp >= node.cost;
+
+  const title = document.createElement('h3');
+  title.textContent = node.name;
+  const meta = document.createElement('p');
+  meta.className = 'rpg-detail-meta';
+  meta.textContent = `${skillBranchName(node.branch)}　必要SP ${node.cost}`;
+  const description = document.createElement('p');
+  description.textContent = node.description;
+  panel.append(title, meta, description);
+
+  const condTitle = document.createElement('p');
+  condTitle.className = 'rpg-detail-cond-title';
+  condTitle.textContent = '解放条件';
+  panel.append(condTitle);
+  if (!node.requires.length) {
+    const line = document.createElement('p');
+    line.className = 'rpg-detail-cond';
+    line.textContent = '前提なし（いつでも解放可能）';
+    panel.append(line);
+  }
+  for (const reqId of node.requires) {
+    const line = document.createElement('p');
+    line.className = 'rpg-detail-cond';
+    line.textContent = `${skillNodeDef(reqId)?.name ?? reqId}：${unlocked.has(reqId) ? '解放済み ✓' : '未解放'}`;
+    panel.append(line);
+  }
+
+  const state = document.createElement('p');
+  state.className = 'rpg-detail-state';
+  state.textContent = isUnlocked ? '解放済みです。効果は戦闘に反映されています。'
+    : !prereqsMet ? '前提スキルが未解放です。'
+    : info.sp < node.cost ? `SPが ${node.cost - info.sp} 不足しています。`
+    : '解放できます。';
+  panel.append(state);
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'primary rpg-unlock-button';
+  button.textContent = isUnlocked ? '解放済み' : `解放する（SP ${node.cost}）`;
+  button.disabled = !canUnlock;
+  button.addEventListener('click', () => { void unlockSkillNode(node); });
+  panel.append(button);
+
+  if (!isUnlocked) {
+    const spLine = document.createElement('p');
+    spLine.className = 'rpg-note';
+    spLine.textContent = `現在SP ${info.sp} / 消費後 ${Math.max(0, info.sp - node.cost)}`;
+    panel.append(spLine);
+  }
+  if (animate && !reducedMotion.matches) {
+    panel.classList.remove('rpg-pop');
+    void panel.offsetWidth;
+    panel.classList.add('rpg-pop');
+  }
+}
+
+async function unlockSkillNode(node) {
+  try {
+    const data = await request('/api/rpg/skills/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ characterId: skillsCharId, nodeId: node.id }),
+    });
+    partyStats = data.partyStats;
+    renderSkills();
+    skillsStatus(`「${node.name}」を解放した。`);
+  } catch (error) {
+    skillsStatus(error.message);
+  }
+}
+
 // 戦闘画面の初期化（探索のエンカウントから呼ばれる）。
 function initBattle({ battleId: id, battle: state }) {
   battleId = id;
@@ -392,7 +622,10 @@ function renderField() {
     const hpText = document.createElement('span');
     hpText.className = 'rpg-hp-text';
     hpText.textContent = `HP ${hpOf(unit)}/${unit.maxHp}`;
-    box.append(label, hpBar(unit), image, hpText);
+    const mpText = document.createElement('span');
+    mpText.className = 'rpg-mp-text';
+    mpText.textContent = `MP ${unit.mp}/${unit.maxMp}`;
+    box.append(label, hpBar(unit), image, hpText, mpText);
     party.append(box);
   }
 
@@ -437,9 +670,10 @@ function nextPrompt() {
   const actor = battle.units.find(u => u.uid === currentActor);
   select('rpg-actor').textContent = `${actor.name} の行動を選んでください`;
   const skill = select('rpg-skill');
-  // TODO: スキル名は仮置き（全員共通の強攻撃）。キャラ別の技名は後続ステップで個別化する。
-  skill.textContent = `強撃（仮） あと${actor.skillUses}回`;
-  skill.disabled = !actor.skillUses;
+  // TODO: 技名は仮置き（全員共通）。キャラ別の技名は後続ステップで個別化する。
+  // 技はMP消費制（使用回数制限なし）。MPが足りないときは選べない。
+  skill.textContent = `${skillInfo?.name ?? '強撃（仮）'}（MP ${skillInfo?.mpCost ?? 4}）`;
+  skill.disabled = !skillInfo || actor.mp < skillInfo.mpCost;
 }
 
 async function submitRound() {
@@ -556,7 +790,7 @@ async function playEvents(events) {
       const actorUnit = battle.units.find(u => u.uid === event.actor);
       const anim = actorUnit?.side === 'party'
         ? frameAnimCache.get(`${actorUnit.name}:${event.type}`) : null;
-      const message = `${unitName(event.actor)} の${event.type === 'skill' ? '強撃（仮）' : 'こうげき'}！ ${unitName(event.target)} に ${event.damage} のダメージ${event.defended ? '（防御で軽減）' : ''}`;
+      const message = `${unitName(event.actor)} の${event.type === 'skill' ? (skillInfo?.name ?? '強撃（仮）') : 'こうげき'}！ ${unitName(event.target)} に ${event.damage} のダメージ${event.defended ? '（防御で軽減）' : ''}`;
       if (anim && actor) {
         await playFrameAnim(actor, anim, () => {
           const target = unitElement(event.target);
@@ -645,6 +879,8 @@ select('rpg-button').addEventListener('click', openRpg);
 select('rpg-back').addEventListener('click', closeRpg);
 select('home').addEventListener('click', () => { select('rpg-view').hidden = true; });
 select('rpg-hub-party-button').addEventListener('click', () => { renderRoster(); status(''); void showScreen('rpg-setup'); });
+select('rpg-hub-skills').addEventListener('click', openSkills);
+select('rpg-skills-back').addEventListener('click', () => { renderHub(); void showScreen('rpg-hub'); });
 select('rpg-setup-done').addEventListener('click', () => { renderHub(); void showScreen('rpg-hub'); });
 select('rpg-hub-explore').addEventListener('click', () => { renderAreas(); void showScreen('rpg-areas'); });
 select('rpg-areas-back').addEventListener('click', () => { void showScreen('rpg-hub'); });
@@ -662,7 +898,7 @@ select('rpg-commands').addEventListener('click', event => {
   const type = event.target.closest('[data-command]')?.dataset.command;
   if (!type || !currentActor || resolving) return;
   const actor = battle.units.find(u => u.uid === currentActor);
-  if (type === 'skill' && !actor.skillUses) return;
+  if (type === 'skill' && (!skillInfo || actor.mp < skillInfo.mpCost)) return;
   if ((type === 'attack' || type === 'skill')
       && !aliveUnits('enemy').some(u => u.uid === targetUid)) {
     targetUid = aliveUnits('enemy')[0]?.uid;

@@ -1,9 +1,13 @@
 // RPGモードの戦闘エンジン（純粋ロジック）。
 // ダメージ計算はすべてアプリ側の決定論的計算で、乱数は rng として注入する
 // （テストではシード固定、本番ではサーバがシードを渡す）。
-// 数値・計算式は設計メモの仮置き：ダメージ = 攻撃力 − 防御力 ＋ 乱数±2。
+// 計算式はポケモン方式（仮置き）：
+//   基礎値 = ⌊⌊⌊レベル×2÷5＋2⌋ × 威力 × 攻撃 ÷ 防御⌋ ÷ 50⌋ ＋ 2
+//   ダメージ = ⌊基礎値 × 乱数補正（0.85〜1.00）⌋（最低1）
+// 通常攻撃も威力のある技（ATTACK_POWER）として同じ式で計算する。
+// 技はMPを消費して使う（使用回数制限なし）。防御中は被ダメージ半減。
 import { enemyAtLevel, enemyDefinition } from './enemies.js';
-import { SKILL_MAX_USES, SKILL_POWER } from './stats.js';
+import { ATTACK_POWER, SKILL } from './stats.js';
 
 // にげるの成功率（仮置き）。
 export const FLEE_CHANCE = 0.6;
@@ -24,19 +28,38 @@ export function rollInt(rng, min, max) {
   return min + Math.floor(rng() * (max - min + 1));
 }
 
-function unit(uid, side, refId, name, stats, level, currentHp) {
-  // 探索中のHPは戦闘をまたいで引き継ぐ。currentHp 省略時は全快から始まる。
+// ポケモン方式の基礎ダメージ（乱数補正を掛ける前）。防御が 0 以下でも
+// ゼロ除算しないよう 1 で頭打ちにする。+2 の最低保証により常に 2 以上。
+export function damageBase(level, power, atk, def) {
+  const levelFactor = Math.floor(level * 2 / 5 + 2);
+  const scaled = Math.floor(levelFactor * power * atk / Math.max(1, def));
+  return Math.floor(scaled / 50) + 2;
+}
+
+// 乱数補正（0.85〜1.00）を掛けた実ダメージ。最低 1 を保証する。
+export function rollDamage(rng, { level, power, atk, def }) {
+  return Math.max(1, Math.floor(damageBase(level, power, atk, def) * (0.85 + rng() * 0.15)));
+}
+
+function unit(uid, side, refId, name, stats, level, currentHp, bonuses = {}, currentMp) {
+  // 探索中のHP・MPは戦闘をまたいで引き継ぐ。省略時は全快から始まる。
   const hp = Math.max(0, Math.min(currentHp ?? stats.maxHp, stats.maxHp));
+  const maxMp = stats.maxMp ?? 0;
+  const mp = Math.max(0, Math.min(currentMp ?? maxMp, maxMp));
   return {
     uid, side, refId, name, level,
-    maxHp: stats.maxHp, hp,
+    maxHp: stats.maxHp, hp, maxMp, mp,
     atk: stats.atk, def: stats.def, spd: stats.spd, xp: stats.xp ?? 0,
-    defending: false, skillUses: SKILL_MAX_USES, alive: hp > 0,
+    defending: false, alive: hp > 0,
+    // 技の実効威力（基礎威力＋スキルツリーの解放効果。bonuses は stats.js の
+    // applySkillEffects が返す skillPowerBonus）。
+    skillPower: SKILL.power + (bonuses.skillPower ?? 0),
   };
 }
 
-// party: [{ refId, name, level, stats, hp? }]（ステータスは呼び出し側がレベル補正済みで渡す。
-// hp は探索中の現在HPで、戦闘開始時に引き継ぐ）
+// party: [{ refId, name, level, stats, hp?, mp?, bonuses? }]（ステータスは
+// 呼び出し側がレベル補正・ツリー効果込みで渡す。hp/mp は探索中の現在値で、
+// 戦闘開始時に引き継ぐ。bonuses = { skillPower } はツリー解放による技威力の加算分）
 // 敵は敵定義から count 体を生成する。count 省略時は定義の minCount〜maxCount を rng で抽選。
 // enemyLevel はエリア難易度による補正（仮置き。enemies.js の enemyAtLevel）。
 export function createBattle({ party, enemyId, count, rng, enemyLevel = 1 }) {
@@ -46,7 +69,8 @@ export function createBattle({ party, enemyId, count, rng, enemyLevel = 1 }) {
   const enemyStats = enemyAtLevel(definition, enemyLevel);
   const enemyCount = count ?? rollInt(rng, definition.minCount, definition.maxCount);
   const units = [
-    ...party.map(member => unit(`party:${member.refId}`, 'party', member.refId, member.name, member.stats, member.level, member.hp)),
+    ...party.map(member => unit(`party:${member.refId}`, 'party', member.refId, member.name, member.stats, member.level, member.hp,
+      { skillPower: member.bonuses?.skillPower ?? 0 }, member.mp)),
     ...Array.from({ length: enemyCount }, (_, index) =>
       unit(`enemy:${index}`, 'enemy', definition.id, definition.name, enemyStats, enemyLevel)),
   ];
@@ -61,12 +85,11 @@ export function turnOrder(state) {
     b.spd - a.spd || (a.side === b.side ? a.uid.localeCompare(b.uid) : a.side === 'party' ? -1 : 1));
 }
 
-function damageRoll(rng, atk, def, power = 1) {
-  return Math.max(1, Math.round(atk * power) - def + rollInt(rng, -2, 2));
-}
-
 function strike(state, events, rng, source, target, { skill = false } = {}) {
-  let amount = damageRoll(rng, source.atk, target.def, skill ? SKILL_POWER : 1);
+  let amount = rollDamage(rng, {
+    level: source.level, atk: source.atk, def: target.def,
+    power: skill ? (source.skillPower ?? SKILL.power) : ATTACK_POWER,
+  });
   if (target.defending) amount = Math.max(1, Math.floor(amount / 2));
   target.hp = Math.max(0, target.hp - amount);
   events.push({
@@ -129,10 +152,11 @@ export function resolveRound(state, commands, rng) {
         const foes = alive(state, 'enemy');
         if (!foes.length) break;
         const target = foes.find(u => u.uid === command.targetUid) ?? foes[0];
-        // TODO: スキル名・効果は原作未確定のため全員共通の仮置き「強撃（仮）」。
+        // TODO: 技名・効果は原作未確定のため全員共通の仮置き「強撃（仮）」。
         // アエラの『影喰らい』など脚本で確定している技の個別化は後続ステップで行う。
-        const skill = command.type === 'skill' && actor.skillUses > 0;
-        if (skill) actor.skillUses -= 1;
+        // 技はMPを消費する。MPが足りなければ通常攻撃にフォールバックする。
+        const skill = command.type === 'skill' && actor.mp >= SKILL.mpCost;
+        if (skill) actor.mp -= SKILL.mpCost;
         strike(state, events, rng, actor, target, { skill });
       }
     }

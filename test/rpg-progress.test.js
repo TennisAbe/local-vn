@@ -42,6 +42,23 @@ test('現在HPは戦闘をまたいで保持され、経験値付与でも消え
   assert.equal('hp' in progress.get('mage'), false, '引数なしで全員回復');
 });
 
+test('現在MPはHPと同様に保持され、経験値付与でも消えず、休むと全快に戻る', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const progress = createRpgProgress(db);
+
+  progress.setMp('hero', 3);
+  assert.equal(progress.get('hero').mp, 3);
+  progress.award({ hero: 10 });
+  assert.equal(progress.get('hero').mp, 3, '経験値付与で現在MPが消えないこと');
+  progress.setHp('hero', 50);
+  progress.heal(['hero']);
+  assert.equal('mp' in progress.get('hero'), false, '休むとMPも全快（mp を持たない）');
+  assert.equal('hp' in progress.get('hero'), false);
+  progress.setMp('hero', null);
+  assert.equal('mp' in progress.get('hero'), false, 'null で全快');
+});
+
 test('編成（パーティ選択）は rpg_state に保存され、再読込でも残る', t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
