@@ -201,7 +201,7 @@ function renderAreas() {
     detail.textContent = area.description;
     const enemy = document.createElement('span');
     enemy.className = 'rpg-note';
-    enemy.textContent = `${area.enemyName} ${area.minCount}〜${area.maxCount}体（敵Lv ${area.enemyLevel}）・${area.steps}歩`;
+    enemy.textContent = `${area.enemyName} ${area.minCount}〜${area.maxCount}体 × シンボル${area.symbolCount}（敵Lv ${area.enemyLevel}）`;
     card.append(name, detail, enemy);
     card.addEventListener('click', () => { void startExplore(area.id); });
     list.append(card);
@@ -218,9 +218,31 @@ const EXPLORE_LINES = [
 
 function renderExplore(message) {
   select('rpg-explore-area').textContent = run.areaName ?? '';
-  select('rpg-explore-progress').textContent = `進捗 ${run.step}/${run.totalSteps}`;
-  select('rpg-explore-bar-fill').style.width = `${run.totalSteps ? run.step / run.totalSteps * 100 : 0}%`;
+  select('rpg-explore-progress').textContent = `位置 ${run.position}/${run.length} ・ 残りシンボル ${run.remaining ?? 0}`;
+  select('rpg-explore-bar-fill').style.width = `${run.length ? run.position / run.length * 100 : 0}%`;
   select('rpg-explore-field').dataset.area = run.areaId;
+  // 敵シンボル：進路上にゴブリンのドット絵を配置する（素材は左向きのまま反転しない）。
+  // 倒したシンボルは表示から消える。
+  const symbols = select('rpg-explore-symbols');
+  symbols.replaceChildren();
+  for (const symbol of run.symbols ?? []) {
+    if (symbol.defeated) continue;
+    const img = document.createElement('img');
+    img.className = 'rpg-explore-symbol';
+    img.src = '/rpg/goblin-sprite.png';
+    img.alt = '';
+    img.title = `ゴブリン ${symbol.count}体`;
+    img.style.left = `${Math.min(94, symbol.position / run.length * 100)}%`;
+    symbols.append(img);
+  }
+  // パーティの先頭キャラを進路上で移動させる（移動は transform で滑らかに）。
+  const leader = (run.partyIds ?? [...selected])[0];
+  const runnerImage = select('rpg-explore-runner-image');
+  const leaderPath = leader ? portraitPath(cast[leader]) : null;
+  if (leaderPath) { runnerImage.src = leaderPath; runnerImage.hidden = false; }
+  else runnerImage.hidden = true;
+  select('rpg-explore-runner').style.transform = `translateX(${run.length ? run.position / run.length * 88 : 0}%)`;
+  select('rpg-explore-next').disabled = run.status !== 'exploring';
   const party = select('rpg-explore-party');
   party.replaceChildren();
   for (const id of run.partyIds ?? [...selected]) {
@@ -249,7 +271,12 @@ async function startExplore(areaId) {
       body: JSON.stringify({ areaId }),
     });
     run = { ...data.run, partyIds: [...selected] };
-    renderExplore('探索をはじめた。');
+    // 新規探索ではランナーをアニメーションなしで開始位置へ戻す。
+    const runner = select('rpg-explore-runner');
+    runner.style.transition = 'none';
+    runner.style.transform = 'translateX(0%)';
+    renderExplore('探索をはじめた。ゴブリンの姿が見える…');
+    requestAnimationFrame(() => { runner.style.transition = ''; });
     await showScreen('rpg-explore');
   } catch (error) {
     hubStatus(error.message);
@@ -263,10 +290,12 @@ async function stepExplore() {
     const data = await request(`/api/rpg/explore/${run.id}/step`, { method: 'POST', body: '{}' });
     run = { ...data.run, partyIds: run.partyIds };
     if (data.event.type === 'encounter') {
-      renderExplore('何かが飛び出してきた！');
+      renderExplore('ゴブリンの群れに接触した！');
       await sleep(250);
       initBattle(data.event);
       await showScreen('rpg-battle');
+    } else if (data.event.type === 'complete') {
+      renderExplore('エリアの終端に到達した。探索完了！');
     } else {
       renderExplore(EXPLORE_LINES[Math.floor(Math.random() * EXPLORE_LINES.length)]);
     }
@@ -843,6 +872,10 @@ async function showResult(data) {
     const rpg = await request('/api/rpg');
     partyStats = rpg.partyStats;
   } catch { /* 表示の更新に失敗しても結果表示は続ける */ }
+  // 探索から来た戦闘は、サーバが返した最新の探索状態へ同期する。
+  // 勝利ならシンボル消滅済みの同じ探索を再開でき、敗北・逃走なら探索は破棄済み。
+  if (data.run) run = { ...data.run, partyIds: run?.partyIds ?? [...selected] };
+  else if (battle.status !== 'victory') run = null;
   const continueButton = select('rpg-continue');
   if (battle.status === 'victory') {
     select('rpg-result-title').textContent = '勝利！';
@@ -887,7 +920,15 @@ select('rpg-areas-back').addEventListener('click', () => { void showScreen('rpg-
 select('rpg-hub-rest').addEventListener('click', () => { void restAtHub(); });
 select('rpg-explore-next').addEventListener('click', () => { void stepExplore(); });
 select('rpg-explore-retreat').addEventListener('click', () => { void retreatToHub(); });
-select('rpg-continue').addEventListener('click', () => { void startExplore(run?.areaId ?? 'forest'); });
+select('rpg-continue').addEventListener('click', () => {
+  // 勝利した探索が残っていれば同じ位置から再開し、なければ同じエリアを新規に始める。
+  if (run && run.status === 'exploring') {
+    renderExplore('探索をつづける。');
+    void showScreen('rpg-explore');
+  } else {
+    void startExplore(run?.areaId ?? 'forest');
+  }
+});
 select('rpg-to-hub').addEventListener('click', () => {
   run = null;
   renderHub();

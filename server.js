@@ -13,7 +13,7 @@ import intro from './intro.json' with { type: 'json' };
 import { loadIntimateDialogue } from './intimate-dialogue.js';
 import { createImageGenerator } from './local-diffusion.js';
 import { locationFor, locations, moveScene, plannedSceneArrival, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
-import { createBattle, createRng, resolveRound, rollInt } from './rpg/battle.js';
+import { createBattle, createRng, resolveRound } from './rpg/battle.js';
 import { publicAreas, areaDefinition } from './rpg/areas.js';
 import { enemyDefinition, publicEnemies } from './rpg/enemies.js';
 import { advanceRun, createRun, settleRun } from './rpg/explore.js';
@@ -123,7 +123,9 @@ function startRpgBattle(partyIds, { enemyId = 'goblin', count, enemyLevel, runId
 
 const publicRun = run => ({
   id: run.id, areaId: run.areaId, areaName: areaDefinition(run.areaId)?.name,
-  step: run.step, totalSteps: run.totalSteps, status: run.status,
+  position: run.position, length: run.length, status: run.status,
+  symbols: run.symbols.map(s => ({ id: s.id, position: s.position, count: s.count, defeated: s.defeated })),
+  remaining: run.symbols.filter(s => !s.defeated).length,
 });
 const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const putSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
@@ -676,8 +678,9 @@ const server = createServer(async (req, res) => {
       if (!area) throw new RequestError(400, 'エリアの指定が不正です。');
       const partyIds = rpgProgress.party().filter(id => Object.hasOwn(activeCast(), id));
       if (!partyIds.length) throw new RequestError(400, '先にパーティを編成してください。');
-      const run = { ...createRun({ areaId: area.id, partyIds }), id: randomUUID() };
-      runs.set(run.id, { run, rng: createRng((Math.random() * 0x100000000) >>> 0) });
+      const rng = createRng((Math.random() * 0x100000000) >>> 0);
+      const run = { ...createRun({ areaId: area.id, partyIds, rng }), id: randomUUID() };
+      runs.set(run.id, { run });
       return json(res, 201, { run: publicRun(run) });
     }
     const exploreStep = path.match(/^\/api\/rpg\/explore\/([a-z0-9-]+)\/(step|abandon)$/u);
@@ -689,13 +692,12 @@ const server = createServer(async (req, res) => {
         return json(res, 200, { abandoned: true });
       }
       if (entry.run.status !== 'exploring') throw new RequestError(409, 'この探索は進行中ではありません。');
-      const event = advanceRun(entry.run, entry.rng);
+      const event = advanceRun(entry.run);
       if (event.type !== 'encounter') return json(res, 200, { run: publicRun(entry.run), event });
       const area = areaDefinition(entry.run.areaId);
-      const count = rollInt(entry.rng, area.minCount, area.maxCount);
       const { id, state } = startRpgBattle(entry.run.partyIds,
-        { enemyId: area.enemyId, count, enemyLevel: area.enemyLevel, runId: entry.run.id });
-      return json(res, 200, { run: publicRun(entry.run), event: { type: 'encounter', battleId: id, battle: state } });
+        { enemyId: area.enemyId, count: event.count, enemyLevel: area.enemyLevel, runId: entry.run.id });
+      return json(res, 200, { run: publicRun(entry.run), event: { type: 'encounter', battleId: id, battle: state, symbolId: event.symbolId, count: event.count } });
     }
     if (req.method === 'POST' && path === '/api/rpg/battles') {
       const data = await body(req);
@@ -722,6 +724,7 @@ const server = createServer(async (req, res) => {
       const events = resolveRound(entry.state, commands, entry.rng);
       let awards;
       let returnedToBase = false;
+      let runUpdate;
       if (entry.state.status !== 'ongoing') {
         // 戦闘後の現在HP・現在MPを専用ストアへ書き戻す（次の戦闘・探索へ引き継ぐ）。
         const partyUnits = entry.state.units.filter(u => u.side === 'party');
@@ -741,13 +744,17 @@ const server = createServer(async (req, res) => {
         if (entry.runId) {
           const runEntry = runs.get(entry.runId);
           if (runEntry) {
-            if (entry.state.status === 'victory') settleRun(runEntry.run, 'victory');
-            else runs.delete(entry.runId);
+            if (entry.state.status === 'victory') {
+              settleRun(runEntry.run, 'victory');
+              // 勝利後の探索状態（シンボル消滅・再開可能）をクライアントへ返す。
+              runUpdate = publicRun(runEntry.run);
+            } else runs.delete(entry.runId);
           }
         }
         battles.delete(battleCommands[1]);
       }
-      return json(res, 200, { battle: entry.state, events, ...(awards && { awards }), returnedToBase });
+      return json(res, 200, { battle: entry.state, events, ...(awards && { awards }), returnedToBase,
+        ...(runUpdate && { run: runUpdate }) });
     }
     if (path === '/api/sessions') {
       if (req.method === 'GET') {
