@@ -347,6 +347,20 @@ RPGモードの DOM UI 実装に適用する。Canvas 内のコマアニメ自�
   15項目を通し確認済み。実ブラウザでのモーション再生そのものは未確認
   （配信・API・データの確認まで）。残り：技ごとの固有効果（後日検討）、
   ライ／ヤミ／シュカ等の未制作モーション、洞窟ボス（キリュウ等）、戦利品
+- 2026-12-09：ヤミの6技すべてのモーションを接続。完成版モーションWebP
+  （yami-ougi-motion.webp／yami-skill-*-motion.webp）からステップ7と同じ
+  方式でフレームを抽出（ANMF実測 duration、高さ720px WebP、98ファイル・
+  約6.3MB）し、技ごとのマニフェスト（yami-kage-nui／genei／yocho／dansai／
+  shikkoku／meii）を public/rpg/anims/ に配置して rpg/skills.js の ANIMS に
+  登録した。インパクト同期点は各技の着弾・覆い・一閃・解放にあたるポーズ
+  （冥衣黒幕 10-impact 2840ms、黒衣影縫 09-apex 1520ms、闇布幻衣 11-cover
+  2150ms、夜帳黒装 11-engulf 2070ms、影衣断裁 09-slash1 1670ms、
+  漆黒装束 10-wave 1940ms）。威力・消費MPは変更していない（モーション接続で
+  帯域を変えるのはステップ7の6技のみとし、ヤミの6技はリスト順の帯域
+  70/3・90/4・110/6 のまま）。テスト116件合格（新規1件：ヤミ6技の
+  マニフェスト解決・総時間・同期点）。実サーバでマニフェスト／フレームの
+  配信200、ヤミの戦闘作成→『冥衣黒幕』発動（ダメージ11、MP 10→4）まで
+  確認済み。実ブラウザでの再生そのものは未確認（配信・API・データまで）
 - モックアップのファイル（rpg-battle フォルダ）：media-generation-battle-ui-a-gbf-*、
   media-generation-battle-ui-b-command-*、media-generation-battle-ui-c-modern-*、
   media-generation-battle-ui-c-skill-*、media-generation-battle-ui-c-ougi-*、

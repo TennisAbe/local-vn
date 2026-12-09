@@ -1,0 +1,76 @@
+{
+ "name": "yami-dansai",
+ "base": "/rpg/anims/yami-dansai/",
+ "impactIndex": 8,
+ "totalMs": 3140,
+ "frames": [
+  {
+   "src": "01-ready.webp",
+   "duration": 260
+  },
+  {
+   "src": "02-hand.webp",
+   "duration": 150
+  },
+  {
+   "src": "03-pool.webp",
+   "duration": 170
+  },
+  {
+   "src": "04-rise.webp",
+   "duration": 170
+  },
+  {
+   "src": "05-grow.webp",
+   "duration": 180
+  },
+  {
+   "src": "06-form.webp",
+   "duration": 190
+  },
+  {
+   "src": "07-edge.webp",
+   "duration": 200
+  },
+  {
+   "src": "08-apex.webp",
+   "duration": 350
+  },
+  {
+   "src": "09-slash1.webp",
+   "duration": 80
+  },
+  {
+   "src": "10-slash2.webp",
+   "duration": 80
+  },
+  {
+   "src": "11-slash3.webp",
+   "duration": 90
+  },
+  {
+   "src": "12-shred.webp",
+   "duration": 140
+  },
+  {
+   "src": "13-fall.webp",
+   "duration": 190
+  },
+  {
+   "src": "14-dissolve.webp",
+   "duration": 190
+  },
+  {
+   "src": "15-linger.webp",
+   "duration": 200
+  },
+  {
+   "src": "16-settle.webp",
+   "duration": 300
+  },
+  {
+   "src": "01-ready.webp",
+   "duration": 200
+  }
+ ]
+}

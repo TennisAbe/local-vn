@@ -99,3 +99,45 @@ test('技モーション：技データからマニフェストを解決でき�
     }
   }
 });
+
+// ヤミは6技すべてにモーションがあり、全技を接続した。タイミングは各技の
+// 完成版モーションWebP（yami-ougi-motion.webp / yami-skill-*-motion.webp）の
+// ANMF duration 実測で、総時間は制作メモ（yami-ougi-notes.md /
+// yami-skill-*-notes.md）のポーズ表と一致する。インパクト同期点は、技の
+// エフェクトが対象へ届くポーズ（冥衣黒幕は 10-impact、他は各技の着弾・
+// 覆い・一閃・解放にあたるポーズ）の開始時刻。
+test('技モーション：ヤミの6技すべてがマニフェストに解決でき、完成版WebPと同じ総時間', async () => {
+  const { skillsFor } = await import('../rpg/skills.js');
+  const expected = new Map([
+    ['黒衣影縫', { url: '/rpg/anims/yami-kage-nui.json', frames: 14, totalMs: 2980, impactSrc: '09-apex.webp', impactAt: 1520 }],
+    ['闇布幻衣', { url: '/rpg/anims/yami-genei.json', frames: 17, totalMs: 3520, impactSrc: '11-cover.webp', impactAt: 2150 }],
+    ['夜帳黒装', { url: '/rpg/anims/yami-yocho.json', frames: 17, totalMs: 3810, impactSrc: '11-engulf.webp', impactAt: 2070 }],
+    ['影衣断裁', { url: '/rpg/anims/yami-dansai.json', frames: 17, totalMs: 3140, impactSrc: '09-slash1.webp', impactAt: 1670 }],
+    ['漆黒装束', { url: '/rpg/anims/yami-shikkoku.json', frames: 16, totalMs: 3350, impactSrc: '10-wave.webp', impactAt: 1940 }],
+    ['冥衣黒幕', { url: '/rpg/anims/yami-meii.json', frames: 23, totalMs: 4790, impactSrc: '10-impact.webp', impactAt: 2840 }],
+  ]);
+  const yamiSkills = skillsFor('ヤミ');
+  assert.equal(yamiSkills.length, 6);
+  for (const skill of yamiSkills) {
+    const exp = expected.get(skill.name);
+    assert.ok(exp, `${skill.name} の期待値が無い`);
+    assert.equal(skill.anim, exp.url, `${skill.name} の anim`);
+    const manifest = JSON.parse(
+      await readFile(new URL(exp.url.replace('/rpg/anims/', ''), animsDir), 'utf8'));
+    assert.equal(manifest.frames.length, exp.frames, `${skill.name} のフレーム数`);
+    assert.equal(manifest.totalMs, exp.totalMs, `${skill.name} の総時間`);
+    assert.equal(manifest.frames.reduce((sum, f) => sum + f.duration, 0), manifest.totalMs);
+    assert.equal(manifest.frames[manifest.impactIndex].src, exp.impactSrc,
+      `${skill.name} のインパクトフレーム`);
+    const impactAt = manifest.frames
+      .slice(0, manifest.impactIndex)
+      .reduce((sum, f) => sum + f.duration, 0);
+    assert.equal(impactAt, exp.impactAt, `${skill.name} のインパクト開始時刻`);
+    for (const frame of manifest.frames) {
+      assert.ok(Number.isInteger(frame.duration) && frame.duration > 0);
+      const info = await stat(new URL(
+        manifest.base.replace('/rpg/anims/', '') + frame.src, animsDir));
+      assert.ok(info.size > 0, `${skill.name}: ${frame.src} が空です`);
+    }
+  }
+});

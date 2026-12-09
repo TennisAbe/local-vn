@@ -9,9 +9,10 @@
 //
 // 威力・消費MPはすべてゲーム独自の仮置き（設定資料の数値ではない）。
 // 割り当て方（仮置き）：リスト順に 威力70/MP3 → 90/4 → 110/6 を繰り返し、
-// モーション制作済みの技は 110/6 にそろえた。技ごとの固有効果（防御・回復等の
-// 効果違い）は付けていない（ユーザー指示で後日検討）。そのため、設定上は
-// 防御・治癒寄りの技も当面はダメージ技として扱う。
+// ステップ7でモーション接続した6技だけは 110/6 にそろえた。以後のモーション
+// 接続では帯域を変えない（ヤミの6技は接続後もリスト順の帯域のまま）。
+// 技ごとの固有効果（防御・回復等の効果違い）は付けていない（ユーザー指示で
+// 後日検討）。そのため、設定上は防御・治癒寄りの技も当面はダメージ技として扱う。
 import { SKILL } from './stats.js';
 
 // 技名リスト（設定集の記載順・原文どおり）。
@@ -36,6 +37,8 @@ const CHARACTER_KEYS = {
 // モーション制作済みの技 → 再生マニフェスト（public/rpg/anims/ 配下）。
 // ホムラの炎の巨剣モーション（ステップ3で「スキル」用に制作した既存素材）は、
 // 技リストの中で炎の魔剣にあたる『焔王魔剣（レーヴァテイン）』へ接続した。
+// ヤミは6技すべてにモーションがあり、全技を接続した（フレーム・マニフェストは
+// 各技の完成版モーションWebPからステップ7と同じ方式で生成）。
 const ANIMS = {
   'ホムラ': { '焔王魔剣（レーヴァテイン）': '/rpg/anims/homura-skill.json' },
   'スイ': { '金牛大瀑（タウラス）': '/rpg/anims/sui-taurus.json' },
@@ -43,6 +46,14 @@ const ANIMS = {
   'チカ': { '巨岩星落とし': '/rpg/anims/chika-kyogan.json' },
   'ユキ': { '氷華': '/rpg/anims/yuki-hyoka.json' },
   'ヒカリ': { '聖槍ロンゴミニアド': '/rpg/anims/hikari-longominiad.json' },
+  'ヤミ': {
+    '黒衣影縫': '/rpg/anims/yami-kage-nui.json',
+    '闇布幻衣': '/rpg/anims/yami-genei.json',
+    '夜帳黒装': '/rpg/anims/yami-yocho.json',
+    '影衣断裁': '/rpg/anims/yami-dansai.json',
+    '漆黒装束': '/rpg/anims/yami-shikkoku.json',
+    '冥衣黒幕': '/rpg/anims/yami-meii.json',
+  },
 };
 
 // 仮置きの威力・消費MPの帯域（リスト順に繰り返す）。
@@ -52,6 +63,16 @@ const TIERS = [
   { power: 110, mpCost: 6 },
 ];
 const ANIM_TIER = { power: 110, mpCost: 6 };
+// 110/6 にそろえるのはステップ7で接続した下記6技のみ。以後の接続（ヤミの
+// 6技を含む）では帯域を変えず、リスト順の繰り返しをそのまま適用する。
+const ANIM_TIER_SKILLS = new Set([
+  'ホムラ:焔王魔剣（レーヴァテイン）',
+  'スイ:金牛大瀑（タウラス）',
+  'フウ:ぐるぐるかざぐるま',
+  'チカ:巨岩星落とし',
+  'ユキ:氷華',
+  'ヒカリ:聖槍ロンゴミニアド',
+]);
 
 function buildSkills() {
   const result = {};
@@ -59,7 +80,9 @@ function buildSkills() {
     const key = CHARACTER_KEYS[name];
     result[name] = techniques.map((technique, index) => {
       const anim = ANIMS[name]?.[technique] ?? null;
-      const tier = anim ? ANIM_TIER : TIERS[index % TIERS.length];
+      const tier = ANIM_TIER_SKILLS.has(`${name}:${technique}`)
+        ? ANIM_TIER
+        : TIERS[index % TIERS.length];
       return {
         id: `${key}-${String(index + 1).padStart(2, '0')}`,
         name: technique,

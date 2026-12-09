@@ -1,0 +1,76 @@
+{
+ "name": "yami-yocho",
+ "base": "/rpg/anims/yami-yocho/",
+ "impactIndex": 10,
+ "totalMs": 3810,
+ "frames": [
+  {
+   "src": "01-ready.webp",
+   "duration": 260
+  },
+  {
+   "src": "02-raise.webp",
+   "duration": 170
+  },
+  {
+   "src": "03-gather.webp",
+   "duration": 190
+  },
+  {
+   "src": "04-darken.webp",
+   "duration": 200
+  },
+  {
+   "src": "05-curtainstart.webp",
+   "duration": 180
+  },
+  {
+   "src": "06-curtainmid.webp",
+   "duration": 180
+  },
+  {
+   "src": "07-apex.webp",
+   "duration": 420
+  },
+  {
+   "src": "08-ripple.webp",
+   "duration": 200
+  },
+  {
+   "src": "09-pull.webp",
+   "duration": 160
+  },
+  {
+   "src": "10-surge.webp",
+   "duration": 110
+  },
+  {
+   "src": "11-engulf.webp",
+   "duration": 430
+  },
+  {
+   "src": "12-deep.webp",
+   "duration": 220
+  },
+  {
+   "src": "13-tear.webp",
+   "duration": 200
+  },
+  {
+   "src": "14-shreds.webp",
+   "duration": 200
+  },
+  {
+   "src": "15-afterglow.webp",
+   "duration": 190
+  },
+  {
+   "src": "16-settle.webp",
+   "duration": 300
+  },
+  {
+   "src": "01-ready.webp",
+   "duration": 200
+  }
+ ]
+}
