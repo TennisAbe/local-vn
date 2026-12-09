@@ -1,0 +1,108 @@
+{
+ "name": "yuki-hyoka",
+ "base": "/rpg/anims/yuki/",
+ "impactIndex": 17,
+ "totalMs": 4790,
+ "frames": [
+  {
+   "src": "01-ready.webp",
+   "duration": 260
+  },
+  {
+   "src": "02-hand.webp",
+   "duration": 150
+  },
+  {
+   "src": "02b-petals.webp",
+   "duration": 130
+  },
+  {
+   "src": "03-stance.webp",
+   "duration": 150
+  },
+  {
+   "src": "04-gather.webp",
+   "duration": 170
+  },
+  {
+   "src": "04b-spiral.webp",
+   "duration": 140
+  },
+  {
+   "src": "05-rise.webp",
+   "duration": 140
+  },
+  {
+   "src": "05b-budform.webp",
+   "duration": 150
+  },
+  {
+   "src": "06-bloomstart.webp",
+   "duration": 190
+  },
+  {
+   "src": "06b-bloom.webp",
+   "duration": 180
+  },
+  {
+   "src": "06c-glow.webp",
+   "duration": 170
+  },
+  {
+   "src": "07-deep.webp",
+   "duration": 230
+  },
+  {
+   "src": "07b-tilt.webp",
+   "duration": 140
+  },
+  {
+   "src": "08-apex.webp",
+   "duration": 380
+  },
+  {
+   "src": "08b-release.webp",
+   "duration": 110
+  },
+  {
+   "src": "09-petalstorm.webp",
+   "duration": 100
+  },
+  {
+   "src": "09b-nearimpact.webp",
+   "duration": 90
+  },
+  {
+   "src": "10-impact.webp",
+   "duration": 450
+  },
+  {
+   "src": "10b-freeze.webp",
+   "duration": 160
+  },
+  {
+   "src": "10c-shards.webp",
+   "duration": 190
+  },
+  {
+   "src": "11-mist.webp",
+   "duration": 190
+  },
+  {
+   "src": "11b-sparkle.webp",
+   "duration": 200
+  },
+  {
+   "src": "12-fade.webp",
+   "duration": 220
+  },
+  {
+   "src": "13-settle.webp",
+   "duration": 300
+  },
+  {
+   "src": "01-ready.webp",
+   "duration": 200
+  }
+ ]
+}

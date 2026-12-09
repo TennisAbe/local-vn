@@ -1,0 +1,104 @@
+{
+ "name": "sui-taurus",
+ "base": "/rpg/anims/sui/",
+ "impactIndex": 17,
+ "totalMs": 4690,
+ "frames": [
+  {
+   "src": "01-ready.webp",
+   "duration": 260
+  },
+  {
+   "src": "02-hand.webp",
+   "duration": 160
+  },
+  {
+   "src": "02b-droplets.webp",
+   "duration": 140
+  },
+  {
+   "src": "03-stance.webp",
+   "duration": 160
+  },
+  {
+   "src": "03b-streams.webp",
+   "duration": 140
+  },
+  {
+   "src": "04-gather.webp",
+   "duration": 180
+  },
+  {
+   "src": "04b-ribbons.webp",
+   "duration": 150
+  },
+  {
+   "src": "05-swirl.webp",
+   "duration": 180
+  },
+  {
+   "src": "05b-rise.webp",
+   "duration": 160
+  },
+  {
+   "src": "06-vortex.webp",
+   "duration": 200
+  },
+  {
+   "src": "06b-swell.webp",
+   "duration": 190
+  },
+  {
+   "src": "07-deep.webp",
+   "duration": 240
+  },
+  {
+   "src": "07b-tilt.webp",
+   "duration": 150
+  },
+  {
+   "src": "08-apex.webp",
+   "duration": 380
+  },
+  {
+   "src": "08b-collapse.webp",
+   "duration": 110
+  },
+  {
+   "src": "09-fall.webp",
+   "duration": 90
+  },
+  {
+   "src": "09b-crash.webp",
+   "duration": 90
+  },
+  {
+   "src": "10-impact.webp",
+   "duration": 450
+  },
+  {
+   "src": "10b-foamstart.webp",
+   "duration": 160
+  },
+  {
+   "src": "11-foam.webp",
+   "duration": 200
+  },
+  {
+   "src": "11b-dissolve.webp",
+   "duration": 180
+  },
+  {
+   "src": "12-mist.webp",
+   "duration": 220
+  },
+  {
+   "src": "13-settle.webp",
+   "duration": 300
+  },
+  {
+   "src": "01-ready.webp",
+   "duration": 200
+  }
+ ]
+}

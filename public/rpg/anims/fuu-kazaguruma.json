@@ -1,0 +1,108 @@
+{
+ "name": "fuu-kazaguruma",
+ "base": "/rpg/anims/fuu/",
+ "impactIndex": 20,
+ "totalMs": 4570,
+ "frames": [
+  {
+   "src": "01-ready.webp",
+   "duration": 260
+  },
+  {
+   "src": "02-hand.webp",
+   "duration": 150
+  },
+  {
+   "src": "02b-wisps.webp",
+   "duration": 130
+  },
+  {
+   "src": "03-stance.webp",
+   "duration": 150
+  },
+  {
+   "src": "04-gather.webp",
+   "duration": 170
+  },
+  {
+   "src": "05-spinstart.webp",
+   "duration": 140
+  },
+  {
+   "src": "06-spin.webp",
+   "duration": 130
+  },
+  {
+   "src": "06b-spinring.webp",
+   "duration": 120
+  },
+  {
+   "src": "07-spfast.webp",
+   "duration": 160
+  },
+  {
+   "src": "08-windmill.webp",
+   "duration": 190
+  },
+  {
+   "src": "09-grow.webp",
+   "duration": 180
+  },
+  {
+   "src": "10-wspin.webp",
+   "duration": 170
+  },
+  {
+   "src": "10b-tilt.webp",
+   "duration": 140
+  },
+  {
+   "src": "11-deep.webp",
+   "duration": 230
+  },
+  {
+   "src": "12-apex.webp",
+   "duration": 380
+  },
+  {
+   "src": "13-launch.webp",
+   "duration": 110
+  },
+  {
+   "src": "14-travel.webp",
+   "duration": 100
+  },
+  {
+   "src": "15-wheelmax.webp",
+   "duration": 130
+  },
+  {
+   "src": "16-impactstart.webp",
+   "duration": 100
+  },
+  {
+   "src": "16b-halfburst.webp",
+   "duration": 90
+  },
+  {
+   "src": "17-impact.webp",
+   "duration": 450
+  },
+  {
+   "src": "18-gusts.webp",
+   "duration": 190
+  },
+  {
+   "src": "19-fade.webp",
+   "duration": 200
+  },
+  {
+   "src": "20-settle.webp",
+   "duration": 300
+  },
+  {
+   "src": "01-ready.webp",
+   "duration": 200
+  }
+ ]
+}

@@ -63,3 +63,39 @@ test('マニフェストが参照するフレーム画像がすべて実在す�
     }
   }
 });
+
+// ステップ7：技ごとのモーションは技データ（rpg/skills.js の anim）から
+// マニフェストを引く。タイミングは各キャラの完成版モーションWebP
+// （*-ougi-motion.webp）の ANMF duration が正で、総時間は制作メモと一致する。
+test('技モーション：技データからマニフェストを解決でき、完成版WebPと同じ総時間', async () => {
+  const { publicSkills } = await import('../rpg/skills.js');
+  const expected = new Map([
+    ['/rpg/anims/sui-taurus.json', { frames: 24, totalMs: 4690 }],
+    ['/rpg/anims/fuu-kazaguruma.json', { frames: 25, totalMs: 4570 }],
+    ['/rpg/anims/chika-kyogan.json', { frames: 25, totalMs: 4790 }],
+    ['/rpg/anims/yuki-hyoka.json', { frames: 25, totalMs: 4790 }],
+    ['/rpg/anims/hikari-longominiad.json', { frames: 25, totalMs: 4790 }],
+  ]);
+  const animUrls = new Set();
+  for (const list of Object.values(publicSkills())) {
+    for (const skill of list) if (skill.anim) animUrls.add(skill.anim);
+  }
+  for (const url of expected.keys()) {
+    assert.ok(animUrls.has(url), `${url} が技データに紐づいていない`);
+  }
+  for (const [url, exp] of expected) {
+    const manifest = JSON.parse(
+      await readFile(new URL(url.replace('/rpg/anims/', ''), animsDir), 'utf8'));
+    assert.equal(manifest.frames.length, exp.frames, `${url} のフレーム数`);
+    assert.equal(manifest.totalMs, exp.totalMs, `${url} の総時間`);
+    assert.equal(manifest.frames.reduce((sum, f) => sum + f.duration, 0), manifest.totalMs);
+    assert.ok(manifest.frames[manifest.impactIndex].src.includes('impact'),
+      `${url} のインパクトフレーム`);
+    for (const frame of manifest.frames) {
+      assert.ok(Number.isInteger(frame.duration) && frame.duration > 0);
+      const info = await stat(new URL(
+        manifest.base.replace('/rpg/anims/', '') + frame.src, animsDir));
+      assert.ok(info.size > 0, `${url}: ${frame.src} が空です`);
+    }
+  }
+});
