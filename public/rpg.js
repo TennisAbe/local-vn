@@ -5,39 +5,53 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const sleep = ms => (reducedMotion.matches ? Promise.resolve() : new Promise(r => setTimeout(r, ms)));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-// フレームアニメ（ステップ3）：完成版モーションWebPから抽出したタイミングを
+// フレームアニメ（ステップ3・7）：完成版モーションWebPから抽出したタイミングを
 // マニフェスト（public/rpg/anims/*.json）に落とし、対象キャラの行動だけ
 // フレーム再生に差し替える。素材は反転表示しない（眼帯の位置が変わるため）。
+// 通常攻撃はキャラ単位、技は技ごとにマニフェストを引く（ステップ7）。
 // 読み込みに失敗したキャラ・技は従来の突進＋点滅演出にフォールバックする。
-const FRAME_ANIM_SOURCES = {
-  'ホムラ': { attack: '/rpg/anims/homura-attack.json', skill: '/rpg/anims/homura-skill.json' },
+const ATTACK_ANIM_SOURCES = {
+  'ホムラ': '/rpg/anims/homura-attack.json',
 };
+const skillAnimUrls = new Map(); // skillId → マニフェストURL
 const frameAnimCache = new Map();
-let frameAnimPromise = null;
+const frameAnimLoads = new Map();
+
+// 技データ（/api/rpg の skills、戦闘ユニットの skills）からモーション付きの
+// 技を登録する。登録は冪等で、後から増えた技も次の ensure で読み込まれる。
+function registerSkillAnims(lists) {
+  for (const list of lists ?? []) {
+    for (const skill of list ?? []) {
+      if (skill?.anim && skill?.id) skillAnimUrls.set(skill.id, skill.anim);
+    }
+  }
+}
+
+function loadFrameAnim(key, url) {
+  if (!frameAnimLoads.has(key)) {
+    frameAnimLoads.set(key, (async () => {
+      try {
+        const manifest = await request(url);
+        const images = await Promise.all(manifest.frames.map(frame => new Promise((resolveImage, rejectImage) => {
+          const image = new Image();
+          image.onload = () => resolveImage(image);
+          image.onerror = rejectImage;
+          image.src = manifest.base + frame.src;
+        })));
+        frameAnimCache.set(key, { manifest, images });
+      } catch {
+        frameAnimCache.set(key, null);
+      }
+    })());
+  }
+  return frameAnimLoads.get(key);
+}
 
 function ensureFrameAnims() {
-  if (!frameAnimPromise) {
-    frameAnimPromise = (async () => {
-      for (const [name, kinds] of Object.entries(FRAME_ANIM_SOURCES)) {
-        for (const [type, url] of Object.entries(kinds)) {
-          const key = `${name}:${type}`;
-          try {
-            const manifest = await request(url);
-            const images = await Promise.all(manifest.frames.map(frame => new Promise((resolveImage, rejectImage) => {
-              const image = new Image();
-              image.onload = () => resolveImage(image);
-              image.onerror = rejectImage;
-              image.src = manifest.base + frame.src;
-            })));
-            frameAnimCache.set(key, { manifest, images });
-          } catch {
-            frameAnimCache.set(key, null);
-          }
-        }
-      }
-    })();
-  }
-  return frameAnimPromise;
+  const jobs = Object.entries(ATTACK_ANIM_SOURCES)
+    .map(([name, url]) => loadFrameAnim(`${name}:attack`, url));
+  for (const [id, url] of skillAnimUrls) jobs.push(loadFrameAnim(`skill:${id}`, url));
+  return Promise.all(jobs);
 }
 
 let cast = {};
@@ -45,7 +59,7 @@ let partyStats = {};
 let enemyDefs = [];
 let areaDefs = [];
 let skillTreeDef = null;
-let skillInfo = null;
+let skillsByName = {};
 let skillsCharId = null;
 let skillsNodeId = null;
 let selected = new Set();
@@ -103,7 +117,8 @@ async function refreshRpgData() {
   enemyDefs = rpg.enemies;
   areaDefs = rpg.areas;
   skillTreeDef = rpg.skillTree;
-  skillInfo = rpg.skill;
+  skillsByName = rpg.skills ?? {};
+  registerSkillAnims(Object.values(skillsByName));
   return rpg;
 }
 
@@ -585,6 +600,8 @@ function initBattle({ battleId: id, battle: state }) {
   battleId = id;
   battle = state;
   pending = {};
+  // 戦闘ユニットが持つ技からもモーションを登録する（/api/rpg 未取得でも引けるように）。
+  registerSkillAnims(battle.units.filter(u => u.side === 'party').map(u => u.skills));
   select('rpg-result').hidden = true;
   select('rpg-log').replaceChildren();
   targetUid = aliveUnits('enemy')[0]?.uid;
@@ -688,6 +705,7 @@ function log(text) {
 }
 
 function nextPrompt() {
+  closeSkillPanel(true);
   const queue = [...battle.units].filter(u => u.alive && u.side === 'party')
     .sort((a, b) => b.spd - a.spd || a.uid.localeCompare(b.uid));
   currentActor = queue.find(u => !(u.uid in pending))?.uid;
@@ -699,10 +717,64 @@ function nextPrompt() {
   const actor = battle.units.find(u => u.uid === currentActor);
   select('rpg-actor').textContent = `${actor.name} の行動を選んでください`;
   const skill = select('rpg-skill');
-  // TODO: 技名は仮置き（全員共通）。キャラ別の技名は後続ステップで個別化する。
-  // 技はMP消費制（使用回数制限なし）。MPが足りないときは選べない。
-  skill.textContent = `${skillInfo?.name ?? '強撃（仮）'}（MP ${skillInfo?.mpCost ?? 4}）`;
-  skill.disabled = !skillInfo || actor.mp < skillInfo.mpCost;
+  // スキルボタンは技一覧パネルを開く（ステップ7）。使える技が1つもない
+  // （全てMP不足）ときは開けない。
+  skill.textContent = 'スキル';
+  skill.disabled = !(actor.skills ?? []).some(s => actor.mp >= s.mpCost);
+}
+
+// 技一覧パネル（ステップ7）：現在の行動キャラの技を名前・消費MP・威力つきで
+// 並べ、MPが足りる技だけ選べる。出現はメニュー相当 250ms、退場は 150ms。
+function openSkillPanel() {
+  const actor = battle.units.find(u => u.uid === currentActor);
+  if (!actor || resolving) return;
+  const list = select('rpg-skill-list');
+  list.replaceChildren();
+  for (const skill of actor.skills ?? []) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'rpg-skill-option';
+    button.setAttribute('role', 'option');
+    const name = document.createElement('span');
+    name.textContent = skill.name;
+    const meta = document.createElement('span');
+    meta.className = 'rpg-skill-meta';
+    meta.textContent = `MP ${skill.mpCost}・威力 ${skill.power}`;
+    button.append(name, meta);
+    button.disabled = actor.mp < skill.mpCost;
+    button.setAttribute('aria-label',
+      `${skill.name}（消費MP ${skill.mpCost}、威力 ${skill.power}${button.disabled ? '、MP不足' : ''}）`);
+    button.addEventListener('click', () => chooseSkill(skill.id));
+    list.append(button);
+  }
+  select('rpg-command-buttons').hidden = true;
+  select('rpg-target-note').hidden = true;
+  const panel = select('rpg-skill-panel');
+  panel.classList.remove('rpg-closing');
+  panel.hidden = false;
+}
+
+async function closeSkillPanel(instant = false) {
+  const panel = select('rpg-skill-panel');
+  if (panel.hidden) return;
+  if (!instant && !reducedMotion.matches) {
+    panel.classList.add('rpg-closing');
+    await wait(150);
+    panel.classList.remove('rpg-closing');
+  }
+  panel.hidden = true;
+  select('rpg-command-buttons').hidden = false;
+  select('rpg-target-note').hidden = false;
+}
+
+function chooseSkill(skillId) {
+  if (!currentActor || resolving) return;
+  if (!aliveUnits('enemy').some(u => u.uid === targetUid)) {
+    targetUid = aliveUnits('enemy')[0]?.uid;
+  }
+  pending[currentActor] = { type: 'skill', skillId, targetUid };
+  currentActor = undefined;
+  nextPrompt();
 }
 
 async function submitRound() {
@@ -817,9 +889,12 @@ async function playEvents(events) {
     const actor = unitElement(event.actor);
     if (event.type === 'attack' || event.type === 'skill') {
       const actorUnit = battle.units.find(u => u.uid === event.actor);
+      // 通常攻撃はキャラ単位、技は技（skillId）ごとにマニフェストを引く。
       const anim = actorUnit?.side === 'party'
-        ? frameAnimCache.get(`${actorUnit.name}:${event.type}`) : null;
-      const message = `${unitName(event.actor)} の${event.type === 'skill' ? (skillInfo?.name ?? '強撃（仮）') : 'こうげき'}！ ${unitName(event.target)} に ${event.damage} のダメージ${event.defended ? '（防御で軽減）' : ''}`;
+        ? (event.type === 'skill'
+          ? frameAnimCache.get(`skill:${event.skillId}`)
+          : frameAnimCache.get(`${actorUnit.name}:attack`)) : null;
+      const message = `${unitName(event.actor)} の${event.type === 'skill' ? (event.skillName ?? 'スキル') : 'こうげき'}！ ${unitName(event.target)} に ${event.damage} のダメージ${event.defended ? '（防御で軽減）' : ''}`;
       if (anim && actor) {
         await playFrameAnim(actor, anim, () => {
           const target = unitElement(event.target);
@@ -935,13 +1010,13 @@ select('rpg-to-hub').addEventListener('click', () => {
   hubStatus('');
   void showScreen('rpg-hub');
 });
+select('rpg-skill-back').addEventListener('click', () => { void closeSkillPanel(); });
 select('rpg-commands').addEventListener('click', event => {
   const type = event.target.closest('[data-command]')?.dataset.command;
   if (!type || !currentActor || resolving) return;
-  const actor = battle.units.find(u => u.uid === currentActor);
-  if (type === 'skill' && (!skillInfo || actor.mp < skillInfo.mpCost)) return;
-  if ((type === 'attack' || type === 'skill')
-      && !aliveUnits('enemy').some(u => u.uid === targetUid)) {
+  // スキルボタンは即確定ではなく、技一覧パネルを開く（選択は chooseSkill）。
+  if (type === 'skill') { openSkillPanel(); return; }
+  if (type === 'attack' && !aliveUnits('enemy').some(u => u.uid === targetUid)) {
     targetUid = aliveUnits('enemy')[0]?.uid;
   }
   pending[currentActor] = { type, targetUid };

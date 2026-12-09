@@ -468,6 +468,24 @@ dialog::backdrop { background: #080c10bb; }
 .rpg-command-buttons button { border-radius: 8px; }
 #rpg-skill:not(:disabled) { border-color: var(--gold); color: var(--gold); font-weight: 700; }
 
+/* スキル選択（ステップ7）：技一覧はコマンドパネル内に開く。出現はメニュー相当の
+   250ms、transform-origin は開いたスキルボタン側（右下）。退場は 150ms・-12px。 */
+.rpg-skill-panel { margin-top: 8px; transform-origin: right bottom; animation: rpg-menu-in 250ms ease-out; }
+.rpg-skill-panel.rpg-closing { animation: rpg-menu-out 150ms ease-out forwards; }
+.rpg-skill-list {
+  display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px;
+  max-height: 220px; overflow-y: auto; overscroll-behavior: contain;
+}
+.rpg-skill-option {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+  border-radius: 8px; text-align: left;
+}
+.rpg-skill-meta { font-size: 11px; color: #a8c8e8; white-space: nowrap; }
+@keyframes rpg-menu-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-12px); }
+}
+
 .rpg-unit {
   position: relative;
   display: flex; flex-direction: column; align-items: center; gap: 4px;
@@ -567,7 +585,7 @@ dialog::backdrop { background: #080c10bb; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rpg-unit, .rpg-hp-fill, .rpg-explore-bar-fill, .rpg-explore-runner { transition: none; }
-  .rpg-panel, .rpg-field, .rpg-commands, .rpg-result p, .rpg-pop, .rpg-explore-symbol { animation: none; }
+  .rpg-panel, .rpg-field, .rpg-commands, .rpg-result p, .rpg-pop, .rpg-explore-symbol, .rpg-skill-panel { animation: none; }
   .rpg-hit { animation: none; }
   .rpg-dash-right, .rpg-dash-left { transform: none; }
   .rpg-damage, .rpg-embers i, .rpg-shake, .rpg-shake-strong { animation: none; }

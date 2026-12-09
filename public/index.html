@@ -128,11 +128,15 @@
           <div class="rpg-order rpg-glass" id="rpg-order" aria-label="行動順"></div>
           <div class="rpg-commands rpg-glass" id="rpg-commands">
             <p class="rpg-actor" id="rpg-actor"></p>
-            <div class="rpg-command-buttons">
+            <div class="rpg-command-buttons" id="rpg-command-buttons">
               <button type="button" data-command="attack">こうげき</button>
-              <button type="button" data-command="skill" id="rpg-skill">強撃（仮）</button>
+              <button type="button" data-command="skill" id="rpg-skill">スキル</button>
               <button type="button" data-command="defend">ぼうぎょ</button>
               <button type="button" data-command="flee">にげる</button>
+            </div>
+            <div class="rpg-skill-panel" id="rpg-skill-panel" hidden>
+              <div class="rpg-skill-list" id="rpg-skill-list" role="listbox" aria-label="技一覧"></div>
+              <button type="button" id="rpg-skill-back">もどる</button>
             </div>
             <p class="rpg-note" id="rpg-target-note">攻撃対象は敵をクリックして選べます。</p>
           </div>
