@@ -6,8 +6,11 @@
 //   ダメージ = ⌊基礎値 × 乱数補正（0.85〜1.00）⌋（最低1）
 // 通常攻撃も威力のある技（ATTACK_POWER）として同じ式で計算する。
 // 技はMPを消費して使う（使用回数制限なし）。防御中は被ダメージ半減。
+// 技はキャラごとに複数あり（rpg/skills.js）、コマンドの skillId で選ぶ。
+// 全ての技は平等なスキルとして扱い、「奥義」のような格付けは置かない。
 import { enemyAtLevel, enemyDefinition } from './enemies.js';
-import { ATTACK_POWER, SKILL } from './stats.js';
+import { DEFAULT_SKILL } from './skills.js';
+import { ATTACK_POWER } from './stats.js';
 
 // にげるの成功率（仮置き）。
 export const FLEE_CHANCE = 0.6;
@@ -46,20 +49,27 @@ function unit(uid, side, refId, name, stats, level, currentHp, bonuses = {}, cur
   const hp = Math.max(0, Math.min(currentHp ?? stats.maxHp, stats.maxHp));
   const maxMp = stats.maxMp ?? 0;
   const mp = Math.max(0, Math.min(currentMp ?? maxMp, maxMp));
+  // 技一覧（bonuses.skills は skills.js の定義列）。実効威力は基礎威力＋
+  // スキルツリーの解放効果（bonuses.skillPower。全技共通の加算）。
+  // 技リストが無い味方はフォールバックの仮置き技1つ、敵は技を持たない。
+  const skillDefs = side === 'party' ? (bonuses.skills?.length ? bonuses.skills : [DEFAULT_SKILL]) : [];
   return {
     uid, side, refId, name, level,
     maxHp: stats.maxHp, hp, maxMp, mp,
     atk: stats.atk, def: stats.def, spd: stats.spd, xp: stats.xp ?? 0,
     defending: false, alive: hp > 0,
-    // 技の実効威力（基礎威力＋スキルツリーの解放効果。bonuses は stats.js の
-    // applySkillEffects が返す skillPowerBonus）。
-    skillPower: SKILL.power + (bonuses.skillPower ?? 0),
+    skills: skillDefs.map(skill => ({
+      id: skill.id, name: skill.name,
+      power: skill.power + (bonuses.skillPower ?? 0),
+      mpCost: skill.mpCost, anim: skill.anim ?? null,
+    })),
   };
 }
 
-// party: [{ refId, name, level, stats, hp?, mp?, bonuses? }]（ステータスは
+// party: [{ refId, name, level, stats, hp?, mp?, skills?, bonuses? }]（ステータスは
 // 呼び出し側がレベル補正・ツリー効果込みで渡す。hp/mp は探索中の現在値で、
-// 戦闘開始時に引き継ぐ。bonuses = { skillPower } はツリー解放による技威力の加算分）
+// 戦闘開始時に引き継ぐ。skills は skills.js の技定義列、bonuses = { skillPower } は
+// ツリー解放による技威力の加算分で全技へ共通に効く）
 // 敵は敵定義から count 体を生成する。count 省略時は定義の minCount〜maxCount を rng で抽選。
 // enemyLevel はエリア難易度による補正（仮置き。enemies.js の enemyAtLevel）。
 export function createBattle({ party, enemyId, count, rng, enemyLevel = 1 }) {
@@ -70,7 +80,7 @@ export function createBattle({ party, enemyId, count, rng, enemyLevel = 1 }) {
   const enemyCount = count ?? rollInt(rng, definition.minCount, definition.maxCount);
   const units = [
     ...party.map(member => unit(`party:${member.refId}`, 'party', member.refId, member.name, member.stats, member.level, member.hp,
-      { skillPower: member.bonuses?.skillPower ?? 0 }, member.mp)),
+      { skillPower: member.bonuses?.skillPower ?? 0, skills: member.skills }, member.mp)),
     ...Array.from({ length: enemyCount }, (_, index) =>
       unit(`enemy:${index}`, 'enemy', definition.id, definition.name, enemyStats, enemyLevel)),
   ];
@@ -85,15 +95,16 @@ export function turnOrder(state) {
     b.spd - a.spd || (a.side === b.side ? a.uid.localeCompare(b.uid) : a.side === 'party' ? -1 : 1));
 }
 
-function strike(state, events, rng, source, target, { skill = false } = {}) {
+function strike(state, events, rng, source, target, { power, skill = null } = {}) {
   let amount = rollDamage(rng, {
-    level: source.level, atk: source.atk, def: target.def,
-    power: skill ? (source.skillPower ?? SKILL.power) : ATTACK_POWER,
+    level: source.level, atk: source.atk, def: target.def, power,
   });
   if (target.defending) amount = Math.max(1, Math.floor(amount / 2));
   target.hp = Math.max(0, target.hp - amount);
   events.push({
-    type: skill ? 'skill' : 'attack', actor: source.uid, target: target.uid,
+    type: skill ? 'skill' : 'attack',
+    ...(skill && { skillId: skill.id, skillName: skill.name }),
+    actor: source.uid, target: target.uid,
     damage: amount, targetHp: target.hp, defended: target.defending,
   });
   if (!target.hp) {
@@ -120,7 +131,7 @@ function finishIfEnded(state, events) {
   return false;
 }
 
-// 1ラウンド分を解決する。commands は味方 uid → { type, targetUid }。
+// 1ラウンド分を解決する。commands は味方 uid → { type, targetUid, skillId? }。
 // 敵の行動はアプリ側AI（ランダムな生存味方を攻撃）。state を直接更新し、
 // 演出・ログ用のイベント列を返す。
 export function resolveRound(state, commands, rng) {
@@ -134,7 +145,7 @@ export function resolveRound(state, commands, rng) {
     if (actor.side === 'enemy') {
       const targets = alive(state, 'party');
       if (!targets.length) break;
-      strike(state, events, rng, actor, targets[rollInt(rng, 0, targets.length - 1)]);
+      strike(state, events, rng, actor, targets[rollInt(rng, 0, targets.length - 1)], { power: ATTACK_POWER });
     } else {
       const command = commands[actor.uid] ?? { type: 'attack' };
       if (command.type === 'defend') {
@@ -152,12 +163,16 @@ export function resolveRound(state, commands, rng) {
         const foes = alive(state, 'enemy');
         if (!foes.length) break;
         const target = foes.find(u => u.uid === command.targetUid) ?? foes[0];
-        // TODO: 技名・効果は原作未確定のため全員共通の仮置き「強撃（仮）」。
-        // アエラの『影喰らい』など脚本で確定している技の個別化は後続ステップで行う。
-        // 技はMPを消費する。MPが足りなければ通常攻撃にフォールバックする。
-        const skill = command.type === 'skill' && actor.mp >= SKILL.mpCost;
-        if (skill) actor.mp -= SKILL.mpCost;
-        strike(state, events, rng, actor, target, { skill });
+        // 技はコマンドの skillId で選ぶ（省略時は先頭の技）。技はMPを消費し、
+        // MPが足りなければ通常攻撃にフォールバックする。
+        const chosen = command.type === 'skill'
+          ? (actor.skills.find(s => s.id === command.skillId) ?? actor.skills[0] ?? null) : null;
+        if (chosen && actor.mp >= chosen.mpCost) {
+          actor.mp -= chosen.mpCost;
+          strike(state, events, rng, actor, target, { power: chosen.power, skill: chosen });
+        } else {
+          strike(state, events, rng, actor, target, { power: ATTACK_POWER });
+        }
       }
     }
     if (finishIfEnded(state, events)) break;

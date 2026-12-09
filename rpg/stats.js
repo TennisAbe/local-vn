@@ -13,8 +13,9 @@ const BASE_BY_NAME = {
 
 // 通常攻撃も「威力のある技」として扱い、技と同じ計算式でダメージを出す（battle.js）。
 export const ATTACK_POWER = 50;
-// 技（全員共通の仮置き「強撃（仮）」）。使用回数制限はなく、MPを消費して使う。
-// キャラごとの固有技・固有効果はユーザー指示で後日検討するため、今回は共通のまま。
+// フォールバック技（全員共通の仮置き「強撃（仮）」）。技名が設定集に明記されて
+// いないキャラは、この技1つだけを持つ（技リストは rpg/skills.js）。
+// 使用回数制限はなく、MPを消費して使う。
 export const SKILL = { name: '強撃（仮）', power: 90, mpCost: 4 };
 
 export function baseStatsFor(character) {
@@ -35,7 +36,7 @@ export function statsAtLevel(base, level) {
 
 // スキルツリーの解放効果をステータスへ反映する（ステップ5）。
 // ステータス加算は maxHp/atk/def/spd/maxMp へ直接足し、技威力の加算分は
-// skillPowerBonus として分けて返す（battle.js が技の基礎威力へ足す）。
+// skillPowerBonus として分けて返す（battle.js が全技の基礎威力へ共通に足す）。
 export function applySkillEffects(stats, unlockedIds) {
   const result = { ...stats, skillPowerBonus: 0 };
   for (const effect of skillEffectsFor(unlockedIds)) {

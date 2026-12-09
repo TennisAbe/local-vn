@@ -10,13 +10,15 @@ export const SP_PER_LEVEL = 3;
 export const SKILL_BRANCHES = [
   { id: 'attack', name: '攻撃系' },
   { id: 'defense', name: '防御系' },
-  { id: 'ougi', name: '奥義系' },
+  // 「奥義」という格付けは廃止したため（ステップ7）、表示名は「技系」とする。
+  // id は保存データ・CSSとの互換のため 'ougi' のまま据え置く。
+  { id: 'ougi', name: '技系' },
 ];
 
 // effect.kind:
 // - stat: 戦闘ステータスへ加算する（key は maxHp / atk / def / spd / maxMp）
-// - skillPower: 技の威力へ加算する（基礎威力は stats.js の SKILL.power。
-//   技はMP消費制のため、使用回数を増やすノードは置かない）
+// - skillPower: 技の威力へ加算する（各技の基礎威力は rpg/skills.js。
+//   全ての技へ共通に効く。技はMP消費制のため、使用回数を増やすノードは置かない）
 export const SKILL_NODES = [
   // 攻撃系
   { id: 'atk-1', branch: 'attack', name: '攻撃力アップ I', cost: 1, requires: [],
@@ -24,7 +26,7 @@ export const SKILL_NODES = [
   { id: 'atk-2', branch: 'attack', name: '攻撃力アップ II', cost: 2, requires: ['atk-1'],
     description: '攻撃力が +3 される。', effect: { kind: 'stat', stat: 'atk', value: 3 } },
   { id: 'skill-power-1', branch: 'attack', name: '技威力アップ I', cost: 2, requires: ['atk-2'],
-    description: '技（強撃・仮）の威力が +10 される。', effect: { kind: 'skillPower', value: 10 } },
+    description: '全ての技の威力が +10 される。', effect: { kind: 'skillPower', value: 10 } },
   { id: 'atk-3', branch: 'attack', name: '攻撃力アップ III', cost: 3, requires: ['skill-power-1'],
     description: '攻撃力が +4 される。', effect: { kind: 'stat', stat: 'atk', value: 4 } },
   // 防御系
@@ -36,11 +38,11 @@ export const SKILL_NODES = [
     description: '防御力が +2 され、受けるダメージが減る。', effect: { kind: 'stat', stat: 'def', value: 2 } },
   { id: 'hp-3', branch: 'defense', name: 'HPアップ III', cost: 3, requires: ['def-1'],
     description: '最大HPが +30 される。', effect: { kind: 'stat', stat: 'maxHp', value: 30 } },
-  // 奥義系（技とMPの強化）
+  // 技系（技とMPの強化）
   { id: 'mp-1', branch: 'ougi', name: '最大MPアップ I', cost: 2, requires: [],
     description: '最大MPが +4 され、技を多く使えるようになる。', effect: { kind: 'stat', stat: 'maxMp', value: 4 } },
   { id: 'skill-power-2', branch: 'ougi', name: '技威力アップ II', cost: 3, requires: ['mp-1'],
-    description: '技（強撃・仮）の威力が +15 される。', effect: { kind: 'skillPower', value: 15 } },
+    description: '全ての技の威力が +15 される。', effect: { kind: 'skillPower', value: 15 } },
   { id: 'mp-2', branch: 'ougi', name: '最大MPアップ II', cost: 3, requires: ['skill-power-2'],
     description: '最大MPが +6 される。', effect: { kind: 'stat', stat: 'maxMp', value: 6 } },
   // 頂点：3分岐すべてを進めた先の総合強化（effect は複数指定可）

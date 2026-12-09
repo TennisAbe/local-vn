@@ -19,7 +19,8 @@ import { enemyDefinition, publicEnemies } from './rpg/enemies.js';
 import { advanceRun, createRun, settleRun } from './rpg/explore.js';
 import { createRpgProgress } from './rpg/progress.js';
 import { publicSkillTree } from './rpg/skilltree.js';
-import { applySkillEffects, baseStatsFor, SKILL, statsAtLevel, xpForNextLevel } from './rpg/stats.js';
+import { publicSkills, skillsFor } from './rpg/skills.js';
+import { applySkillEffects, baseStatsFor, statsAtLevel, xpForNextLevel } from './rpg/stats.js';
 import { createSessionStorage } from './session-storage.js';
 import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
@@ -109,6 +110,7 @@ function rpgPartyUnits(partyIds) {
     const stats = applySkillEffects(
       statsAtLevel(baseStatsFor(cast[id]), progress.level), rpgProgress.skills(id).unlocked);
     return { refId: id, name: cast[id].name, level: progress.level, stats, hp: progress.hp, mp: progress.mp,
+      skills: skillsFor(cast[id].name) ?? undefined,
       bonuses: { skillPower: stats.skillPowerBonus } };
   });
 }
@@ -634,7 +636,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         progress: rpgProgress.all(), partyStats: rpgPartyStats(), enemies: publicEnemies(),
         areas: publicAreas(id => enemyDefinition(id)?.name), party: rpgProgress.party(),
-        skillTree: publicSkillTree(), skill: { ...SKILL },
+        skillTree: publicSkillTree(), skills: publicSkills(),
       });
     }
     if (path === '/api/rpg/skills/unlock' && req.method === 'POST') {
