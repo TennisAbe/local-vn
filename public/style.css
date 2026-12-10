@@ -189,6 +189,7 @@ textarea::placeholder { color: #96a0a0; }
 .composer-input button { flex: none; min-height: 44px; border-radius: 8px; white-space: nowrap; }
 #notice { margin-top: 6px; border-radius: 8px; padding: 5px 9px; color: #ffd5c5; background: #101727f5; font-size: 12px; }
 #notice:empty { display: none; }
+#reply-status { color: var(--muted); font-size: 12px; }
 
 dialog {
   color: var(--ink); background: #192022; border: 1px solid #475255; border-radius: 9px;
@@ -229,11 +230,18 @@ dialog::backdrop { background: #080c10bb; }
 #profile-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .drawer { margin: 0 0 0 auto; height: 100%; max-height: 100%; border-radius: 8px 0 0 8px; }
 .drawer[open] { animation: open-drawer .18s ease-out; }
-#memory-panel { margin: 0 0 14px; }
-#memory-panel summary { cursor: pointer; color: var(--gold); }
-#memory-form { display: grid; gap: 8px; padding-top: 10px; }
+#history { padding: 0; overflow: hidden; --history-inset: clamp(14px, 4vw, 24px); }
+#history[open] { display: flex; flex-direction: column; }
+#history .dialog-heading { flex: none; margin: 0; padding: 14px var(--history-inset); border-bottom: 1px solid var(--line); }
+#history [data-close] { min-width: 44px; min-height: 44px; }
+#history-memory { font-size: 13px; padding-inline: 10px; }
+#history-status { margin: 0; padding: 8px var(--history-inset); }
+#history-status:empty { display: none; }
+#history-content { flex: 1; min-height: 0; padding: 0 var(--history-inset); overflow-y: auto; overscroll-behavior: contain; }
+.restart-turn { margin-top: 10px; font-size: 13px; }
+#memory-form { display: grid; gap: 8px; }
 #memory-form label { color: var(--muted); font-size: 13px; }
-#memory-status { margin: 0; }
+#memory-help, #memory-status { margin: 0; color: var(--muted); font-size: 13px; }
 @keyframes open-drawer { from { transform: translateX(35px); opacity: .55; } }
 .history-entry { border-block-start: 1px solid var(--line); padding: 16px 0; }
 .history-entry h3 { font-size: 12px; color: var(--muted); margin-bottom: 12px; font-weight: 500; }

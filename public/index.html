@@ -19,6 +19,7 @@
     </div>
     <div class="top-actions">
       <button type="button" id="model-button" class="model" aria-label="モデル選択"><span aria-hidden="true"></span><span id="model-label">モデル</span></button>
+      <button type="button" id="memory-button" hidden>記憶メモ</button>
       <button type="button" id="history-button" hidden>履歴</button>
     </div>
   </header>
@@ -57,6 +58,7 @@
             <span class="speaker" id="speaker" hidden></span>
             <p id="line"></p>
           </div>
+          <p id="reply-status" role="status" hidden>表示できる返答がありません。再生成できます。</p>
           <div class="page-controls">
             <button type="button" id="previous" aria-label="前の台詞">‹</button>
             <div class="page-status">
@@ -81,17 +83,23 @@
   </main>
 
   <dialog id="history" class="drawer" aria-labelledby="history-title">
-    <div class="dialog-heading"><h2 id="history-title">会話履歴</h2><button data-close type="button" aria-label="閉じる">×</button></div>
-    <details id="memory-panel">
-      <summary>物語の記憶メモ</summary>
-      <form id="memory-form">
-        <label for="memory-note">次の会話でも覚えてほしい設定や出来事</label>
-        <textarea id="memory-note" rows="4" maxlength="1200" placeholder="例　ワイズと明朝、古書庫で会う約束をした。"></textarea>
-        <div class="dialog-actions"><button id="save-memory" type="submit">メモを保存</button></div>
-        <p id="memory-status" class="settings-status" role="status"></p>
-      </form>
-    </details>
+    <div class="dialog-heading">
+      <h2 id="history-title">会話履歴</h2>
+      <div class="dialog-actions"><button id="history-memory" type="button">記憶メモ</button><button data-close type="button" aria-label="閉じる">×</button></div>
+    </div>
+    <p id="history-status" class="dialog-error" role="status"></p>
     <div id="history-content"></div>
+  </dialog>
+
+  <dialog id="memory-dialog" aria-labelledby="memory-title">
+    <div class="dialog-heading"><h2 id="memory-title">物語の記憶メモ</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+    <form id="memory-form">
+      <label for="memory-note">このシナリオで覚えてほしい設定や出来事</label>
+      <textarea id="memory-note" rows="6" maxlength="1200" aria-describedby="memory-help" placeholder="例　ワイズと明朝、古書庫で会う約束をした。"></textarea>
+      <p id="memory-help">保存すると、次の返答からAIが参照します。1200字まで入力できます。</p>
+      <div class="dialog-actions"><button id="save-memory" class="primary" type="submit">メモを保存</button></div>
+      <p id="memory-status" class="settings-status" role="status"></p>
+    </form>
   </dialog>
 
   <dialog id="model-dialog" aria-labelledby="model-title">
@@ -227,6 +235,7 @@
 
   <dialog id="candidate-dialog" aria-labelledby="candidate-title">
     <div class="dialog-heading"><h2 id="candidate-title">再生成した返信</h2><button data-close type="button" aria-label="閉じる">×</button></div>
+    <p id="candidate-status" class="settings-status" hidden>表示できる返答がありませんでした。</p>
     <div id="candidate-content"></div>
     <p class="dialog-error" role="status"></p>
     <div class="dialog-actions">

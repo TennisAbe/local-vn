@@ -55,3 +55,25 @@ test('所属人物は主人と役割の組み合わせで再利用し、所属�
   assert.deepEqual(next.character.affiliation, affiliation);
   assert.equal(next.draft, undefined);
 });
+
+test('やり直しは選択したターンの直前までを複製し、元の履歴は保持する', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL)');
+  const storage = createSessionStorage(db);
+  const source = { id: 'source', title: '元の物語', turns: [] };
+  storage.insert(source);
+  const first = { raw: '前の入力' };
+  const last = { raw: 'やり直す入力' };
+  assert.ok(storage.save({ ...source, turns: [first] }, 0, { turn: first }));
+  assert.ok(storage.save({ ...source, turns: [first, last] }, 1, { turn: last }));
+
+  const fork = { id: 'fork', title: 'やり直し', turns: [], draftInput: last.raw, awaitingReply: true, memoryNote: '覚えてほしいこと' };
+  assert.equal(storage.restart(fork, source.id, 1, 1), false);
+  assert.equal(storage.get(fork.id), undefined);
+  assert.equal(storage.restart(fork, source.id, 2, 1), true);
+  assert.deepEqual(storage.turns(fork.id), [first]);
+  assert.deepEqual(storage.turns(source.id), [first, last]);
+  assert.equal(JSON.parse(storage.get(fork.id).state).memoryNote, fork.memoryNote);
+  assert.equal(JSON.parse(storage.get(fork.id).state).draftInput, last.raw);
+});

@@ -139,7 +139,7 @@ export function prepareScene(scene, input, roster, protagonist) {
         if (next.companion === id) next.companion = next.participants.at(-1) ?? null;
       } else {
         if (!next.participants.includes(id)) next.participants.push(id);
-        next.companion = id;
+        if (!next.companion || action !== 'enter') next.companion = id;
         departed.delete(id);
         if (action === 'address' || action === 'speak' || requiresReply) addressed.add(id);
       }

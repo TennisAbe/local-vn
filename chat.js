@@ -47,7 +47,7 @@ function chatTemplate(option, thinking) {
   return { [key]: key === 'reasoning_effort' ? (thinking ? 'high' : 'none') : thinking };
 }
 
-export async function requestChat({ provider, apiKey, model, thinking, messages, maxTokens, signal }) {
+export async function requestChat({ provider, apiKey, model, thinking, messages, maxTokens, signal, maxRetries = 2 }) {
   const { name, key, endpoint } = provider;
   const option = chatModel(provider, model);
   const template = chatTemplate(option, thinking);
@@ -74,7 +74,7 @@ export async function requestChat({ provider, apiKey, model, thinking, messages,
     };
     for (let attempt = 0; ; attempt++) {
       response = await fetch(endpoint, options);
-      if (attempt === 2 || (response.status !== 429 && (response.status < 500 || response.status > 599))) break;
+      if (attempt === maxRetries || (response.status !== 429 && (response.status < 500 || response.status > 599))) break;
       const retryAfter = response.headers.get('Retry-After');
       const retryMs = retryAfter == null ? NaN : /^\d+$/u.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
       if (retryMs > 10_000) break;

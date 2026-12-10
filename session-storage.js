@@ -39,6 +39,8 @@ export function createSessionStorage(db) {
   const insert = db.prepare('INSERT OR IGNORE INTO sessions (id, state) VALUES (?, ?)');
   const update = db.prepare('UPDATE sessions SET state = ?, revision = revision + 1 WHERE id = ? AND revision = ?');
   const readTurns = db.prepare('SELECT data FROM session_turns WHERE session_id = ? ORDER BY position');
+  const copyTurns = db.prepare(`INSERT INTO session_turns (session_id, position, data)
+    SELECT ?, position, data FROM session_turns WHERE session_id = ? AND position < ?`);
   const writeTurn = db.prepare(`INSERT INTO session_turns VALUES (?, ?, ?)
     ON CONFLICT(session_id, position) DO UPDATE SET data = excluded.data`);
   const readCandidate = db.prepare('SELECT data FROM session_candidates WHERE session_id = ? AND revision = ?');
@@ -52,6 +54,14 @@ export function createSessionStorage(db) {
     list: () => list.all().map(row => JSON.parse(row.state)),
     insert({ id, turns, ...meta }) {
       insert.run(id, JSON.stringify({ id, ...meta }));
+    },
+    restart({ id, turns, ...meta }, sourceId, sourceRevision, beforeTurn) {
+      return transaction(() => {
+        if (get.get(sourceId)?.revision !== sourceRevision) return false;
+        if (!insert.run(id, JSON.stringify({ id, ...meta })).changes) return false;
+        copyTurns.run(id, sourceId, beforeTurn);
+        return true;
+      });
     },
     turns: id => readTurns.all(id).map(row => JSON.parse(row.data)),
     save({ id, turns, revision, ...meta }, expected, { turn, retainCandidate, beforeCommit } = {}) {

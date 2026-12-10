@@ -7,6 +7,9 @@ const notice = select('notice');
 const createForm = select('create-form');
 const locationDialog = select('location-dialog');
 const locationForm = select('location-form');
+const historyDialog = select('history');
+const historyContent = select('history-content');
+const memoryDialog = select('memory-dialog');
 const candidateDialog = select('candidate-dialog');
 const modelsForm = select('model-form');
 const charactersForm = select('characters-form');
@@ -308,12 +311,16 @@ function controls() {
   reply.readOnly = Boolean(readingIntro);
   select('previous').disabled = busy || !active || session.cursor === 0;
   select('next').disabled = busy || !active || session.cursor >= blocks().length - 1;
-  select('regenerate').disabled = busy || !active || !session.turns.length || !blocks().length;
+  select('regenerate').disabled = busy || !active || !session.turns.length || session.awaitingReply === true;
   select('model-button').disabled = busy;
   select('characters-button').disabled = busy || !Object.keys(cast).length;
-  select('accept').disabled = busy;
+  select('accept').disabled = busy || candidate?.turn.replyStatus === 'empty';
   select('location-button').disabled = busy;
   select('save-memory').disabled = busy || !active;
+  select('memory-button').disabled = select('history-memory').disabled = busy || !active;
+  if (historyDialog.open) {
+    for (const button of historyContent.querySelectorAll('.restart-turn')) button.disabled = busy;
+  }
 }
 
 function renderSceneArtwork(items = blocks()) {
@@ -335,7 +342,9 @@ function render(changedLine = true) {
   select('speaker').textContent = speaker || '';
   select('speaker').hidden = !speaker;
   renderSceneArtwork(items);
-  select('line').textContent = block?.text ?? '入力欄から物語をはじめてください。';
+  select('line').textContent = block?.text ?? (session.draftInput
+    ? '入力を編集して、このターンからやり直せます。' : '入力欄から物語をはじめてください。');
+  select('reply-status').hidden = session.awaitingReply || session.turns.at(-1)?.replyStatus !== 'empty';
   if (changedLine) select('reading').scrollTop = 0;
   select('page').textContent = items.length ? `${session.cursor + 1} / ${items.length}` : '';
   if (changedLine && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -351,6 +360,7 @@ function setPlaying(playing) {
   select('novel-view').hidden = !playing;
   select('list-view').hidden = playing;
   select('history-button').hidden = !playing;
+  select('memory-button').hidden = !playing;
 }
 
 async function showList(ticket) {
@@ -384,6 +394,8 @@ async function showList(ticket) {
 async function route() {
   const ticket = ++navigation;
   candidateDialog.close();
+  memoryDialog.close();
+  historyDialog.close();
   const id = location.hash.slice(1);
   try {
     select('list-status').textContent = '';
@@ -396,10 +408,11 @@ async function route() {
     const next = await api('/' + encodeURIComponent(id));
     if (ticket !== navigation) return;
     showSession(next);
-    reply.value = '';
+    reply.value = next.draftInput ?? '';
     notice.textContent = '';
     setPlaying(true);
     render();
+    if (next.draftInput) reply.focus({ preventScroll: true });
     if (next.candidate) showCandidate(next.candidate);
     scrollTo(0, 0);
   } catch (error) {
@@ -445,7 +458,6 @@ function turnVoice(turn) {
   const voices = turn.characterVoices ?? (turn.characterVoice ? [turn.characterVoice] : []);
   if (!voices.length) {
     details.append(element('p', 'このターンの生成時設定は記録されていません。'));
-    return details;
   }
   const settings = document.createElement('dl');
   const rows = voices.flatMap(voice => [
@@ -461,7 +473,7 @@ function turnVoice(turn) {
   for (const [label, value] of rows) {
     settings.append(element('dt', label), element('dd', value || '未設定'));
   }
-  details.append(settings);
+  if (rows.length) details.append(settings);
   return details;
 }
 
@@ -484,7 +496,7 @@ select('composer').addEventListener('submit', event => {
     if (reply.value === raw) reply.value = '';
     if (document.activeElement === reply && matchMedia('(pointer: coarse)').matches) reply.blur();
     render();
-  }, { message: '返信を生成中…' });
+  }, { message: '入力を校正して返信を生成中…' });
 });
 
 function stepLine(offset) {
@@ -558,8 +570,7 @@ locationForm.addEventListener('submit', event => {
 });
 
 select('history-button').addEventListener('click', () => {
-  select('memory-note').value = session.memoryNote ?? '';
-  select('memory-status').textContent = '';
+  select('history-status').textContent = '';
   const entries = session.turns.map((turn, index) => {
     const entry = element('section', '', 'history-entry');
     const model = turn.provider === 'chutes' ? `Chutes · ${turn.model}` : turn.model;
@@ -569,6 +580,19 @@ select('history-button').addEventListener('click', () => {
     const input = player.some(block => block.playerInput) ? player : turn.input;
     const writeBlock = block => historyBlock(block, turn);
     entry.append(...input.map(writeBlock), ...turn.blocks.filter(block => !block.playerAction && !block.playerInput).map(writeBlock));
+    if (turn.correctedInput) {
+      const original = element('details', '', 'turn-voice');
+      original.append(element('summary', '校正前の入力'), element('p', turn.raw, 'history-line'));
+      entry.append(original);
+    }
+    if (turn.replyStatus === 'empty') entry.append(element('p', '表示できる返答がありませんでした。', 'settings-status'));
+    if (turn.raw?.trim() || turn.input?.length) {
+      const restart = element('button', 'このターンからやり直す', 'restart-turn');
+      restart.type = 'button';
+      restart.dataset.restartIndex = index;
+      restart.disabled = busy;
+      entry.append(restart);
+    }
     return entry;
   });
   if (session.intro.length) {
@@ -576,20 +600,38 @@ select('history-button').addEventListener('click', () => {
     entry.append(element('h3', 'プロローグ'), ...session.intro.map(block => historyBlock(block)));
     entries.unshift(entry);
   }
-  select('history-content').replaceChildren(...(entries.length ? entries : [element('p', 'まだ会話がありません。')]));
-  select('history').showModal();
+  historyContent.replaceChildren(...(entries.length ? entries : [element('p', 'まだ会話がありません。')]));
+  historyDialog.showModal();
+});
+
+historyContent.addEventListener('click', event => {
+  const button = event.target.closest('.restart-turn');
+  if (!button) return;
+  perform(async (active, post) => {
+    const fork = await post('restart', { index: Number(button.dataset.restartIndex) });
+    if (session !== active) return;
+    historyDialog.close();
+    location.hash = fork.id;
+  }, { status: select('history-status'), message: 'やり直し用のシナリオを作成中…' });
+});
+
+for (const id of ['memory-button', 'history-memory']) select(id).addEventListener('click', () => {
+  select('memory-note').value = session.memoryNote ?? '';
+  select('memory-status').textContent = '';
+  memoryDialog.showModal();
 });
 
 select('memory-form').addEventListener('submit', async event => {
   event.preventDefault();
   const input = select('memory-note');
   const status = select('memory-status');
+  const note = input.value;
   let stored = false;
   await perform(async (active, post) => {
-    const saved = await post('memory', { note: input.value });
+    const saved = await post('memory', { note });
     if (session !== active) return;
     showSession(saved);
-    input.value = saved.memoryNote;
+    if (input.value === note) input.value = saved.memoryNote;
     stored = true;
   }, { status, message: '記憶メモを保存中…' });
   if (stored) status.textContent = '記憶メモを保存しました。';
@@ -622,8 +664,10 @@ function showCandidate(result) {
   candidate = result;
   candidateDialog.querySelector('.dialog-error').textContent = '';
   const content = select('candidate-content');
+  select('candidate-status').hidden = result.turn.replyStatus !== 'empty';
   content.replaceChildren(...candidate.turn.blocks.map(block => historyBlock(block, candidate.turn)));
-  if (candidate.turn.characterVoice || candidate.turn.characterVoices) content.prepend(turnVoice(candidate.turn));
+  if (candidate.turn.characterVoice || candidate.turn.characterVoices || candidate.turn.usage) content.prepend(turnVoice(candidate.turn));
+  controls();
   candidateDialog.showModal();
 }
 

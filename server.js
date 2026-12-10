@@ -12,6 +12,7 @@ import { dialogueExamplesFor } from './dialogue-examples.js';
 import intro from './intro.json' with { type: 'json' };
 import { loadIntimateDialogue } from './intimate-dialogue.js';
 import { createImageGenerator } from './local-diffusion.js';
+import { proofreadInput } from './proofread-input.js';
 import { locationFor, locations, moveScene, plannedSceneArrival, prepareScene, readingBlocks, resumeScene, sceneWithParticipants } from './scenes.js';
 import { createSessionStorage } from './session-storage.js';
 import { generateReply, opening, parseInput } from './story.js';
@@ -188,6 +189,14 @@ function field(value, name, max = 80) {
   return value.trim();
 }
 
+function originalTurnInput(turn) {
+  if (typeof turn.raw === 'string' && turn.raw.trim()) return turn.raw;
+  return (turn.input ?? []).map(({ kind, text }) => {
+    const escaped = text.replace(/\*/gu, '\\*');
+    return kind === 'narration' ? `*${escaped}*` : escaped;
+  }).join('\n');
+}
+
 function sceneFrom(data) {
   const companions = Object.keys(activeCast()).filter(id => id !== PROTAGONIST);
   const companion = data?.companion || (companions.includes(DEFAULT_COMPANION) ? DEFAULT_COMPANION : companions[0]) || null;
@@ -233,19 +242,25 @@ async function placeAsset(place, options = {}) {
   return locationFor(place) ?? await assets.ensure('place', place, { ...options, deferImage: true });
 }
 
-async function makeTurn(session, history, raw, sceneBefore) {
+async function makeTurn(session, history, raw, sceneBefore, reviewedInput) {
   const provider = activeProvider();
   const apiKey = apiKeys[provider.id];
   if (!apiKey) throw new RequestError(503, `.env.local に ${provider.key} を設定し、NOCTALITH を再起動してください。`);
-  const input = parseInput(raw);
-  if (!input.length) throw new RequestError(400, '発言または地の文を入力してください。');
+  const original = parseInput(raw);
+  if (!original.length) throw new RequestError(400, '発言または地の文を入力してください。');
+  const earlierActors = new Set(history.flatMap(turn => turn.scene?.participants ?? [turn.scene?.companion]));
   const belongsToStory = character => !character.storyId || character.storyId === session.id
-    || sceneBefore.participants?.includes(character.id);
+    || sceneBefore.participants?.includes(character.id) || earlierActors.has(character.id);
   const roster = Object.fromEntries(Object.entries(activeCast()).filter(([, character]) => belongsToStory(character)));
   sceneBefore = sceneWithParticipants(sceneBefore, roster);
   const model = modelName(provider);
   const option = chatModel(provider, model);
   const chat = { provider, apiKey, model, thinking: thinkingFor(provider, option) };
+  const names = new Set([session.protagonist, ...sceneBefore.participants.map(id => roster[id].name),
+    ...Object.values(roster).map(character => character.name)]);
+  const proofreading = reviewedInput === undefined ? await proofreadInput(raw, [...names].slice(0, 64), chat) : { text: reviewedInput };
+  const corrected = proofreading.text === raw ? [] : parseInput(proofreading.text);
+  const input = corrected.length ? corrected : original;
   const detail = input.filter(block => block.kind === 'narration').map(block => block.text).join(' ').slice(0, 450);
   const tentative = prepareScene(sceneBefore, input.map(block => ({ ...block })), roster, session.protagonist);
   const normalizeName = name => name.normalize('NFKC').trim().toLowerCase();
@@ -277,7 +292,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
     if (key === normalizeName(session.protagonist) || hiddenName(name)) return;
     const prior = Object.values(roster).find(character => normalizeName(character.name) === key);
     if (prior) {
-      if (prior.storyId !== session.id || participants.includes(prior.id)) return;
+      if (!prior.storyId || participants.includes(prior.id)) return;
       portraitsToQueue.add(prior.id);
       return prior.id;
     }
@@ -311,6 +326,7 @@ async function makeTurn(session, history, raw, sceneBefore) {
     const [generated, place] = await Promise.all([
       generateReply({ ...session, scene }, history, input, {
         ...chat, cast: roster, sourceCast, addressed, departed, intimateDialogue, suggestedArrival, worldLore, registerAffiliated, registerNewcomer,
+        sceneBefore, proofreadingUsage: proofreading.usage,
         portraitExpressions: id => Object.keys(images.forCharacter(id)),
         speakAsMikado: mikadoEnabled() && session.protagonist === cast.protagonist.name,
       }),
@@ -329,7 +345,8 @@ async function makeTurn(session, history, raw, sceneBefore) {
   if (option.custom) delete reply.thinking;
   const included = id => scene.participants.includes(id);
   return {
-    turn: { raw, input, ...reply, provider: provider.id, scene, sceneBefore, createdAt: new Date().toISOString() },
+    turn: { raw, ...(corrected.length && { correctedInput: proofreading.text }), input, ...reply,
+      provider: provider.id, scene, sceneBefore, createdAt: new Date().toISOString() },
     drafts: [...drafts.values()].filter(draft => included(draft.id)),
     portraitIds: [...portraitsToQueue].filter(included),
   };
@@ -572,7 +589,7 @@ const server = createServer(async (req, res) => {
         return json(res, 201, { ...session, revision: 0 });
       }
     }
-    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|discard|cursor|location|memory))?$/);
+    const match = path.match(/^\/api\/sessions\/([a-z0-9-]+)(?:\/(turns|regenerate|accept|discard|cursor|location|memory|restart))?$/);
     if (!match) throw new RequestError(404, '指定されたページが見つかりません。');
     const [, id, action] = match;
     const row = sessions.get(id);
@@ -586,6 +603,25 @@ const server = createServer(async (req, res) => {
     }
     const { turns } = session;
     const previous = turns.at(-1);
+
+    if (action === 'restart') {
+      const index = data.index;
+      if (!Number.isInteger(index) || index < 0 || index >= turns.length) {
+        throw new RequestError(400, 'やり直すターンを選んでください。');
+      }
+      const selected = turns[index];
+      const raw = originalTurnInput(selected);
+      const suffix = `（ターン${index + 1}から）`;
+      const title = session.title.slice(0, 80 - suffix.length) + suffix;
+      const scene = selected.sceneBefore ?? turns[index - 1]?.scene ?? selected.scene ?? session.scene;
+      field(raw, 'やり直す入力', 1000);
+      const fork = { ...newSession(randomUUID(), title, session.protagonist, scene, session.intro),
+        awaitingReply: true, draftInput: raw, memoryNote: session.memoryNote };
+      if (!sessions.restart(fork, id, session.revision, index)) {
+        throw new RequestError(409, '進行が更新されました。シナリオを開き直してください。');
+      }
+      return json(res, 201, { id: fork.id });
+    }
 
     if (action === 'discard') {
       const candidate = sessions.candidate(id, session.revision);
@@ -642,11 +678,14 @@ const server = createServer(async (req, res) => {
         field(data.raw, '入力', 1000);
         const result = await makeTurn(session, turns, data.raw, session.scene);
         const { turn } = result;
-        const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0, awaitingReply: false }, result);
+        const saved = store(session, { ...session, turns: [...turns, turn], scene: turn.scene, cursor: 0, awaitingReply: false,
+          draftInput: undefined }, result);
         return sendSession(res, 201, saved);
       }
       if (!previous || session.awaitingReply) throw new RequestError(400, '再生成できる返信がありません。');
-      const result = await makeTurn(session, turns.slice(0, -1), previous.raw, previous.sceneBefore ?? session.scene);
+      const raw = originalTurnInput(previous);
+      const result = await makeTurn(session, turns.slice(0, -1), raw, previous.sceneBefore ?? session.scene,
+        previous.correctedInput ?? raw);
       const token = randomUUID();
       sessions.saveCandidate(id, session.revision, { token, ...result });
       return json(res, 200, { token, turn: result.turn, world: worldCatalogue() });

@@ -39,7 +39,7 @@ test('未登録の人物の登場と未登録の場所への移動を、名前�
   assert.equal(prepareScene(opening, parseInput('*場面転換：風が渡る庭*'), roster, 'ミカド').scene.place, '風が渡る庭');
 });
 
-test('短い登場指示からキャラを登録し、本人が答えるまで再試行する', async t => {
+test('短い登場指示からキャラを登録し、本人が話さなくても同席者の返事を残す', async t => {
   const roster = { ...cast };
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
@@ -56,30 +56,26 @@ test('短い登場指示からキャラを登録し、本人が答えるまで�
     roster[character.id] = character;
     const prepared = prepareScene(scene, input, roster, 'ミカド');
     scene = prepared.scene;
-    assert.equal(scene.companion, character.id);
-    assert.ok(scene.participants.includes('shuka'));
+    assert.equal(scene.companion, 'shuka');
+    assert.ok(scene.participants.includes(character.id));
     assert.deepEqual(prepared.addressed, [character.id]);
     assert.deepEqual(prepareScene(scene, parseInput(name + '登場。'), roster, 'ミカド').addressed, [character.id]);
   }
   assert.equal(parseInput('新人メイドは登場する？')[0].kind, 'speech');
   assert.deepEqual(newCharacterNames(parseInput('新人メイドは登場する？'), roster, 'ミカド'), []);
 
-  const person = scene.companion;
+  const person = scene.participants.at(-1);
   const input = parseInput('新人お手伝い登場');
-  let calls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async () => {
-    const speech = { kind: 'speech', speaker: 'shuka', text: 'こちらへ案内しよう、若様。' };
-    const blocks = ++calls === 1 ? [speech] : [
-      { kind: 'speech', speaker: person, text: '本日からお手伝いに参りました。' },
-      speech,
-    ];
+    const blocks = [{ kind: 'speech', speaker: 'shuka', text: 'こちらへ案内しよう、若様。' }];
     return Response.json({ choices: [{ message: { content: JSON.stringify({ blocks }) } }] });
   });
   const result = await generateReply({ scene, protagonist: 'ミカド' }, [], input, {
     cast: roster, apiKey: 'test-only', model: 'Qwen/Qwen3-235B-A22B-Instruct-2507', addressed: [person],
   });
-  assert.equal(fetch.mock.callCount(), 2);
-  assert.equal(result.blocks.find(block => block.kind === 'speech').speaker, person);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(result.blocks.find(block => block.kind === 'speech').speaker, 'shuka');
+  assert.equal(result.replyStatus, undefined);
 });
 
 test('連名の登場指示では既存キャラそれぞれの登場と台詞を要求する', async t => {
@@ -107,17 +103,16 @@ test('連名の登場指示では既存キャラそれぞれの登場と台詞�
   const context = parseInput('朝方、エリスに声をかけられる');
   assert.deepEqual(newCharacterNames(context, roster, 'ミカド'), ['エリス']);
 
-  let calls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
     const prompt = JSON.parse(body).messages[0].content;
     assert.match(prompt, /「クイナ」の話者 ID は C000149/u);
     assert.match(prompt, /「ソルベ」の話者 ID は C000150/u);
     assert.doesNotMatch(prompt, /「クイナとソルベ」の話者 ID/u);
-    const blocks = [{ kind: 'speech', speaker: 'C000149', text: 'ミカド様、支度はできたっすか？' }];
-    if (++calls === 2) {
-      assert.match(prompt, /話者 ID C000150 の本人の台詞/u);
-      blocks.push({ kind: 'speech', speaker: 'C000150', text: '二人で迎えに来たわよ。' });
-    }
+    assert.match(prompt, /「クイナ」、「ソルベ」が直接呼ばれました/u);
+    const blocks = [
+      { kind: 'speech', speaker: 'C000149', text: 'ミカド様、支度はできたっすか？' },
+      { kind: 'speech', speaker: 'C000150', text: '二人で迎えに来たわよ。' },
+    ];
     return Response.json({ choices: [{ message: { content: JSON.stringify({ blocks }) } }] });
   });
   const input = parseInput('クイナとソルベが迎えに来る');
@@ -125,7 +120,7 @@ test('連名の登場指示では既存キャラそれぞれの登場と台詞�
   const result = await generateReply({ scene, protagonist: 'ミカド' }, [], input, {
     cast: roster, addressed, departed, apiKey: 'test-only', model: 'deepseek-ai/DeepSeek-V4.1-Flash',
   });
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(result.blocks.filter(block => block.kind === 'speech').map(block => block.speaker), ['C000149', 'C000150']);
 });
 
@@ -187,7 +182,7 @@ test('登場トリガーは名前を優先し、続いて一致した単語の�
   assert.equal(plannedSceneArrival(scene, [], parseInput('アヤメ、土軍団の副官を知らない？'), roster).id, 'earthLeader');
 });
 
-test('前の行動を施設名に入れず、目的を持って来たキャラ本人の返答を要求する', async t => {
+test('前の行動を施設名に入れず、目的を持って来たキャラも既存の会話に加える', async t => {
   const roster = { ...cast, yami: { name: 'ヤミ' }, ayame: { name: 'アヤメ' } };
   const starting = { ...opening, participants: ['yami'], companion: 'yami' };
   for (const [raw, place] of [
@@ -211,11 +206,10 @@ test('前の行動を施設名に入れず、目的を持って来たキャラ�
   assert.equal(scene.place, 'ラブホテル');
   assert.deepEqual(scene.participants, ['yami', 'ayame']);
   assert.deepEqual(addressed, ['ayame']);
-  let calls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
     const system = JSON.parse(body).messages[0].content;
     assert.match(system, /「アヤメ」が直接呼ばれました/u);
-    const business = { kind: 'speech', speaker: ++calls === 1 ? 'yami' : 'ayame', text: 'ミカド様、急ぎの件でお迎えに来ました。' };
+    const business = { kind: 'speech', speaker: 'ayame', text: 'ミカド様、急ぎの件でお迎えに来ました。' };
     return Response.json({ choices: [{ message: { content: JSON.stringify({ blocks: [
       business, { kind: 'speech', speaker: 'yami', text: 'アヤメ、少しだけ待ってちょうだい。' },
     ] }) } }] });
@@ -223,7 +217,7 @@ test('前の行動を施設名に入れず、目的を持って来たキャラ�
   const reply = await generateReply({ scene, protagonist: 'ミカド' }, [], input, {
     cast: roster, addressed, apiKey: 'test-only', model: 'deepseek-ai/DeepSeek-V4-Pro',
   });
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(reply.blocks.filter(block => block.kind === 'speech').map(block => block.speaker), ['ayame', 'yami']);
 });
 
@@ -501,45 +495,40 @@ test('ミカドは入力を整え、相手との複数の受け答えを順番�
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('ミカドの台詞が省略されたら、その一言だけ補って使用量を合算する', async t => {
-  let calls = 0;
+test('ミカドの台詞が省略された場合も、生成済みの台詞と表情を一度で採用する', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, request) => {
     const payload = JSON.parse(request.body);
-    const answer = ++calls === 1 ? { blocks: [
+    const answer = { blocks: [
       { kind: 'speech', speaker: 'shuka', text: 'もう済ませたぞ、若様。', expression: '喜び' },
       { kind: 'narration', speaker: 'shuka', text: 'シュカは扇を閉じた。', expression: '通常' },
-    ] } : { text: 'ありがと。鍵は持ったか？', expression: '疑問' };
-    if (calls === 1) assert.match(payload.messages[0].content, /"speaker":"protagonist","text":"直前の台詞/u);
-    else assert.match(payload.messages.at(-1).content, /もう済ませたぞ/u);
+    ] };
+    assert.match(payload.messages[0].content, /"speaker":"protagonist","text":"直前の台詞/u);
     return Response.json({
-      usage: { prompt_tokens: calls * 10, completion_tokens: calls },
+      usage: { prompt_tokens: 10, completion_tokens: 1 },
       choices: [{ message: { content: JSON.stringify(answer) } }],
     });
   });
   const result = await generateReply({ scene: opening }, [], parseInput('シュカ準備できた？'), {
     model: 'Qwen/Qwen3-235B-A22B-Instruct-2507', apiKey: 'test-only', speakAsMikado: true,
   });
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(result.blocks.map(({ speaker, expression, expressionActor }) => [speaker, expression, expressionActor]), [
     ['protagonist', undefined, undefined],
     ['shuka', 'happy', undefined],
-    ['protagonist', 'puzzled', undefined],
     [undefined, 'neutral', 'shuka'],
   ]);
-  assert.deepEqual(result.usage, { input: 30, output: 3, cached: 0 });
+  assert.deepEqual(result.usage, { input: 10, output: 1, cached: 0 });
 });
 
-test('ミカドの補完に失敗しても、生成済みの返答を残す', async t => {
-  let calls = 0;
-  const fetch = t.mock.method(globalThis, 'fetch', async () => {
-    if (++calls > 1) throw new Error('test connection dropped');
-    return Response.json({ choices: [{ message: { content: JSON.stringify({
-      blocks: [{ kind: 'speech', speaker: 'shuka', text: 'もちろんじゃ、若様。' }],
-    }) } }] });
-  });
+test('話者を検証できない場合も、現在の場面の地の文があれば採用する', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+    blocks: [{ kind: 'speech', speaker: 'unknown', text: 'もちろんです。' },
+      { kind: 'narration', text: 'シュカはうなずき、荷物を手に取った。' }],
+  }) } }] }));
   const result = await generateReply({ scene: opening }, [], parseInput('シュカも行くか？'), {
     model: 'Qwen/Qwen3-235B-A22B-Instruct-2507', apiKey: 'test-only', speakAsMikado: true,
   });
-  assert.equal(result.blocks.at(-1).speaker, 'shuka');
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(result.blocks.at(-1), { kind: 'narration', text: 'シュカはうなずき、荷物を手に取った。' });
+  assert.equal(result.replyStatus, undefined);
+  assert.equal(fetch.mock.callCount(), 1);
 });

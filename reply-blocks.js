@@ -8,6 +8,35 @@ const narrationKinds = new Set(['narration', 'narrative', '地の文', '描写']
 export class ReplyFormatError extends Error {}
 export const replyBlockLimit = 12;
 
+export function recoverReplyBlocks(content) {
+  const text = typeof content === 'string' ? content.trim().replace(/^<think>[\s\S]*?<\/think>\s*/u, '') : '';
+  const start = !text.startsWith('<think>') && /(?:^|[,{])\s*"blocks"\s*:\s*\[/u.exec(text);
+  if (!start) return [];
+  const blocks = [];
+  let depth = 0, opening, quoted = false, escaped = false;
+  for (let i = start.index + start[0].length; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === ']' && !depth) break;
+    else if (char === '{') {
+      if (!depth) opening = i;
+      depth++;
+    } else if (char === '}' && depth && --depth === 0) {
+      try {
+        blocks.push(JSON.parse(text.slice(opening, i + 1)));
+      } catch {
+        // An invalid block is skipped without discarding complete neighbors.
+      }
+      if (blocks.length === replyBlockLimit) break;
+    }
+  }
+  return blocks;
+}
+
 export function resolveSpeaker(value, participants, roster) {
   const label = normalize(value);
   if (!label) return undefined;
@@ -47,13 +76,12 @@ function readBlock(block, present, roster, index, allowProtagonist) {
 
 export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster = cast, maxBlocks = replyBlockLimit,
   { partial = false, visitors = [], scene, allowProtagonist = false } = {}) {
-  if (!Array.isArray(reply?.blocks) || !reply.blocks.length || (!partial && reply.blocks.length > maxBlocks)) {
+  if (!Array.isArray(reply?.blocks) || (!partial && (reply.blocks.length < 1 || reply.blocks.length > maxBlocks))) {
     throw new ReplyFormatError(`返信の blocks を1〜${maxBlocks}件にしてください。`);
   }
   const present = [...participants];
   const visitorCast = Object.fromEntries(visitors.map(id => [id, roster[id]]));
   const blocks = [];
-  let failure;
   let joined = false;
   for (const [index, item] of reply.blocks.slice(0, maxBlocks).entries()) {
     let block;
@@ -61,7 +89,6 @@ export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster
       block = readBlock(item, present, roster, index, allowProtagonist);
     } catch (error) {
       if (!partial || !(error instanceof ReplyFormatError)) throw error;
-      failure ??= error;
       continue;
     }
     if (block.kind === 'narration' && visitors.length && !joined) {
@@ -76,6 +103,5 @@ export function validateBlocks(reply, participants = [DEFAULT_COMPANION], roster
     }
     blocks.push(block);
   }
-  if (failure && !blocks.some(block => block.kind === 'speech')) throw failure;
   return blocks;
 }

@@ -89,13 +89,12 @@ test('DeepInfra へ JSON モードを送信し、話者を補って使用量と�
   });
 });
 
-test('場面や話者順が変わっても共通の先頭を使い、再試行の指示を後ろに加える', async t => {
+test('場面や話者順が変わっても共通の先頭を使い、記憶メモはシナリオごとに送る', async t => {
   const prompts = [];
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
     const { messages } = JSON.parse(body);
     assert.deepEqual(messages.map(message => message.role), prompts.length ? ['system', 'user', 'assistant', 'user'] : ['system', 'user']);
     prompts.push(messages[0].content);
-    if (prompts.length === 2) return completion('不完全な返信');
     const text = prompts.length === 1 ? '若様、その本は窓の横に置いておこう。' : '若様、お茶を頼んでくださるか。';
     return completion({ blocks: [{ kind: 'speech', speaker: 'shuka', text }] });
   });
@@ -108,15 +107,15 @@ test('場面や話者順が変わっても共通の先頭を使い、再試行�
     [{ scene: firstScene, input: parseInput('おはよう'), blocks: first.blocks }],
     parseInput('*椅子に座る*'), config);
 
-  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(fetch.mock.callCount(), 2);
   const firstPrefix = prompts[0].split('\n舞台設定: ')[0];
   const secondPrefix = prompts[1].split('\n舞台設定: ')[0];
   assert.equal(firstPrefix, secondPrefix);
   assert.match(firstPrefix, /「ホムラ」の話者 ID は C000129。[\s\S]*「シュカ」の話者 ID は shuka。/u);
   assert.doesNotMatch(firstPrefix, /口調と反応の参考例|書架へ戻す約束|食堂でお茶/u);
+  assert.match(prompts[0], /書架へ戻す約束/u);
   assert.match(prompts[1], /食堂でお茶を頼む/u);
-  assert.ok(prompts[2].startsWith(prompts[1] + '\n'));
-  assert.match(prompts[2], /前回の最終回答を読み取れませんでした/u);
+  assert.doesNotMatch(prompts[1], /書架へ戻す約束/u);
 });
 
 const repeatedNarration = { kind: 'narration', text: '薄曇りの空の下、書庫の静寂が更に深くなった。' };
@@ -140,26 +139,25 @@ test('現在の相手と話題の台詞例を選び、変更前の呼び方は�
   assert.deepEqual(dialogueExamplesFor('unknown'), []);
 });
 
-test('台詞集は選ばれた会話相手の例を送信し、そのままの出力は再試行する', async t => {
+test('台詞集の例をそのまま出力した行を除き、同じ返信の新しい台詞を残す', async t => {
   const homura = { name: 'ホムラ', profile: { pronoun: 'アタシ', address: 'ミカド' } };
   const roster = { ...cast, C000129: homura };
   const hangover = dialogueExamplesFor('C000129').find(([scene]) => scene === '二日酔い')[2];
   const yamiLine = dialogueExamplesFor('C000136')[0][2];
   const mikadoLine = dialogueExamplesFor('protagonist')[0][2];
   const freshLine = '光、少し遮ってくれ。水飲んだらちゃんと話すから。';
-  let calls = 0;
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const prompt = JSON.parse(options.body).messages[0].content;
     assert.match(prompt, /参考例/);
     assert.match(prompt, /ツッコミ.*言い直し/);
     assert.ok(prompt.includes(hangover));
     assert.ok(!prompt.includes(yamiLine));
     assert.ok(!prompt.includes(mikadoLine));
-    return completion({ blocks: [{ kind: 'speech', text: ++calls === 1 ? hangover : freshLine }] });
+    return completion({ blocks: [{ kind: 'speech', text: hangover }, { kind: 'speech', text: freshLine }] });
   });
   const reply = await generateReply({ ...storySession, scene: { ...opening, companion: 'C000129' } },
     [], parseInput('二日酔いか？'), { ...deepInfraConfig, cast: roster });
-  assert.equal(calls, 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(reply.blocks, [{ kind: 'speech', speaker: 'C000129', text: freshLine }]);
 });
 
@@ -201,35 +199,34 @@ test('長い返答を10ブロックまで途中で落とさずに返す', async 
   assert.ok(reply.blocks.map(block => block.text).join('').length >= 700);
 });
 
-test('最終回答が途切れた場合は設定を維持して再試行し、使用量を合算する', async t => {
+test('最終回答が途切れても完全なブロックを読み取り、校正と使用量を合算する', async t => {
   const input = parseInput('*窓の外で鐘が鳴った*');
-  let calls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const payload = JSON.parse(options.body);
     assert.equal(payload.reasoning_effort, 'none');
     assert.deepEqual(payload.response_format, { type: 'json_object' });
-    if (++calls === 1) {
-      assert.equal(payload.max_tokens, 2400);
-      return completion('{"blocks":', { finishReason: 'length', usage: { prompt_tokens: 500, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 10 } } });
-    }
-    assert.equal(payload.max_tokens, 3600);
+    assert.equal(payload.max_tokens, 2400);
     assert.match(payload.messages[0].content, /入力された地の文はアプリが先に表示します/);
-    return completion({ blocks: [{ kind: 'speech', text: '朝の鐘じゃ、若様。' }] }, {
-      usage: { prompt_tokens: 550, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 20 } },
+    return completion('{"blocks":[{"kind":"speech","text":"朝の鐘じゃ、若様。"},{"kind":"speech","text":"未完', {
+      finishReason: 'length', usage: { prompt_tokens: 500, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 10 } },
     });
   });
-  const reply = await generateReply(storySession, [], input, deepInfraConfig);
-  assert.equal(fetch.mock.callCount(), 2);
-  assert.deepEqual(reply.usage, { input: 1050, output: 180, cached: 30 });
+  const reply = await generateReply(storySession, [], input, { ...deepInfraConfig, proofreadingUsage: { input: 40, output: 20, cached: 2 } });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(reply.usage, { input: 540, output: 120, cached: 12 });
   assert.deepEqual(reply.blocks[0], { kind: 'narration', text: '窓の外で鐘が鳴った', playerAction: true });
+  assert.deepEqual(reply.blocks[1], { kind: 'speech', speaker: 'shuka', text: '朝の鐘じゃ、若様。' });
+  assert.equal(reply.blocks.length, 2);
 });
 
-test('最終回答が空のときは一度だけ再試行する', async t => {
+test('最終回答が空のときは入力を保存し、思考文は返答にしない', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion('', {
     reasoning: '{"blocks":[{"kind":"speech","text":"処理対象外"}]}',
   }));
-  await assert.rejects(generateReply(storySession, [], parseInput('どうした？'), deepInfraConfig), /最終回答が届きませんでした/);
-  assert.equal(fetch.mock.callCount(), 2);
+  const result = await generateReply(storySession, [], parseInput('どうした？'), deepInfraConfig);
+  assert.equal(result.replyStatus, 'empty');
+  assert.deepEqual(result.blocks, [{ kind: 'speech', speaker: 'protagonist', text: 'どうした？', playerInput: true }]);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test('API 残高不足は再試行せず案内する', async t => {
@@ -257,7 +254,7 @@ test('一人称と呼称の明らかな不一致を検出し、引用や設定�
   assert.match(dialogueCheck(cast.shuka, 'ミカド')('ミカド、少しよいか。'), /若様/);
 });
 
-test('設定に合わない過去台詞を例にせず、新しい台詞は作り直してから返す', async t => {
+test('設定に合わない過去台詞を例にせず、今回の不一致も該当行だけ除く', async t => {
   const id = 'C900001';
   const config = { ...deepInfraConfig, cast: { ...cast, [id]: { name: 'アオ', profile: { pronoun: 'アタシ', address: 'ミカド' } } } };
   const scene = { ...opening, companion: id };
@@ -268,11 +265,11 @@ test('設定に合わない過去台詞を例にせず、新しい台詞は作�
     const prompt = messages[0].content;
     assert.match(prompt, /一人称：アタシ/);
     assert.doesNotMatch(messages.map(message => message.content).join('\n'), /俺は平気だ/);
-    const blocks = prompt.includes('一人称「俺」を設定の「アタシ」') ? [corrected] : [{ kind: 'speech', text: '俺に水をくれ。' }];
+    const blocks = [{ kind: 'speech', text: '俺に水をくれ。' }, corrected];
     return completion({ blocks });
   });
   const result = await generateReply({ ...storySession, scene }, past, parseInput('水を飲むか？'), config);
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(result.blocks, [{ ...corrected, speaker: id }]);
   assert.deepEqual(result.characterVoice, { id, name: 'アオ', pronoun: 'アタシ', address: 'ミカド' });
 });
@@ -287,7 +284,7 @@ test('本人への敬称付きの呼びかけを検出し、引用や聞き手�
   assert.equal(check('ミカド様、私が調べてくるわ。'), '');
 });
 
-test('未登録の配下の報告を主人の台詞にした場合は、地の文で伝えるよう再生成する', async t => {
+test('未登録の配下の報告を主人の台詞にした行を除き、地の文と主人の返事を残す', async t => {
   const id = 'C000199';
   const roster = { ...cast, [id]: { name: 'アスティリア', profile: { pronoun: '私', address: 'ミカド' } } };
   const scene = { ...opening, companion: id, participants: [id] };
@@ -298,22 +295,16 @@ test('未登録の配下の報告を主人の台詞にした場合は、地の�
     { kind: 'speech', speaker: id, text: '……そう。ご苦労。下がりなさい。' },
   ];
   const past = [{ scene, input: [], blocks: [misattributed] }];
-  let alwaysMisattribute = false;
-  let calls = 0;
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages } = JSON.parse(options.body);
     assert.match(messages[0].content, /未登録の配下.*地の文で間接的に/);
     assert.doesNotMatch(messages.slice(1).map(message => message.content).join('\n'), /アスティリア様。昨晩/);
-    if (++calls % 2 === 1) return completion({ blocks: [misattributed] });
-    assert.match(messages[0].content, /「アスティリア様」は話者本人への呼びかけ/);
-    return completion({ blocks: alwaysMisattribute ? [misattributed] : blocks });
+    return completion({ blocks: [blocks[0], misattributed, blocks[1]] });
   });
   const config = { ...deepInfraConfig, cast: roster };
   const generated = await generateReply({ ...storySession, scene }, past, input, config);
   assert.deepEqual(generated.blocks.slice(1), blocks);
-  alwaysMisattribute = true;
-  await assert.rejects(generateReply({ ...storySession, scene }, past, input, config), /話者本人への呼びかけ/);
-  assert.equal(calls, 4);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test('生成結果に現れた配下は、所属を確定してそのターンから別の話者IDで話す', async t => {
@@ -387,25 +378,27 @@ test('話者の指定を省略した返信も、設定に反する一人称な�
   const scene = { ...opening, companion: id };
   const text = '俺が行く先で、俺の妻を待っててくれよ。';
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ blocks: [{ kind: 'speech', text }] }));
-  await assert.rejects(generateReply({ ...storySession, scene }, [], parseInput('これからどうする？'), config), /一人称「俺」を設定の「アタシ」/);
-  assert.equal(fetch.mock.callCount(), 2);
+  const result = await generateReply({ ...storySession, scene }, [], parseInput('これからどうする？'), config);
+  assert.equal(result.replyStatus, 'empty');
+  assert.equal(result.blocks.some(block => block.text === text), false);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: '他のキャラ', text }] }, [id], config.cast));
 });
 
-test('地の文に登場した登録キャラを、その場面の会話相手にする', () => {
+test('地の文の登場で同席者を増やし、明示的な発言指示は会話の中心にする', () => {
   const roster = { ...cast, C900001: { name: 'アオ' }, C900002: { name: 'アキ' } };
   const scene = { ...opening, place: '展望室' };
-  const after = raw => prepareScene(scene, parseInput(raw), roster, 'ミカド').scene.companion;
-  assert.equal(after('*するとそこにアオが現れた*'), 'C900001');
-  assert.equal(after('*アオが展望室に入ってきた* おはよう'), 'C900001');
-  assert.equal(after('*アキが来た。アオは扉を開けて入ってくる。*'), 'C900001');
-  assert.equal(after('*アオが現れた* やあ *アキもやってきた*'), 'C900002');
-  assert.equal(after('*アオが口を開いた*'), 'C900001');
-  assert.equal(after('*アオが現れなかった。*'), 'shuka');
-  assert.equal(after('*アオが来たら話を聞こう。*'), 'shuka');
-  assert.equal(after('*日記に「アオが来た」と書く。*'), 'shuka');
-  assert.equal(after('アオが来た？'), 'shuka');
-  assert.equal(after('アオはどうしている？'), 'shuka');
+  const after = raw => prepareScene(scene, parseInput(raw), roster, 'ミカド').scene;
+  assert.deepEqual(after('*するとそこにアオが現れた*').participants, ['shuka', 'C900001']);
+  assert.deepEqual(after('*アオが展望室に入ってきた* おはよう').participants, ['shuka', 'C900001']);
+  assert.deepEqual(after('*アキが来た。アオは扉を開けて入ってくる。*').participants, ['shuka', 'C900002', 'C900001']);
+  const joined = after('*アオが現れた* やあ *アキもやってきた*');
+  assert.deepEqual(joined.participants, ['shuka', 'C900001', 'C900002']);
+  assert.equal(joined.companion, 'shuka');
+  assert.equal(after('*アオが口を開いた*').companion, 'C900001');
+  for (const raw of ['*アオが現れなかった。*', '*アオが来たら話を聞こう。*', '*日記に「アオが来た」と書く。*', 'アオが来た？', 'アオはどうしている？']) {
+    assert.deepEqual(after(raw).participants, ['shuka'], raw);
+  }
 });
 
 test('登録キャラへの明示的な呼びかけで会話相手を切り替える', () => {
@@ -449,10 +442,10 @@ test('連名で挨拶した人物はそろって参加し、本人への質問�
     assert.match(prompt, /「シュカ」、「ワイズ」が直接呼ばれました/);
     const shuka = { kind: 'speech', speaker: 'shuka', text: '若様、いらしたか。' };
     const wise = { kind: 'speech', speaker: 'C000156', text: 'おはようございます、ミカド様。' };
-    return completion({ blocks: prompt.includes('話者 ID C000156 の本人の台詞') ? [shuka, wise] : [shuka] });
+    return completion({ blocks: [shuka, wise] });
   });
   const result = await generateReply({ ...storySession, scene }, [], greeting, { ...deepInfraConfig, cast: groupCast, addressed });
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(result.characterVoices.map(({ id }) => id), ['shuka', 'C000156']);
 });
 
@@ -475,29 +468,52 @@ test('呼びかけた相手と同席者が個別の話者として返答し、�
   const input = parseInput('*食堂に移動した* ホムラ、おはよう');
   const { scene, addressed, departed } = prepareScene(opening, input, groupCast, 'ミカド');
   assert.deepEqual(scene.participants, ['shuka', 'C000129']);
-  let calls = 0;
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages } = JSON.parse(options.body);
     assert.match(messages[0].content, /「シュカ」の話者 ID は shuka。/);
     assert.match(messages[0].content, /「ホムラ」が直接呼ばれました/);
     assert.match(messages[0].content, /"id":"C000147","name":"パラム"/);
-    const partner = ++calls === 1 ? '俺に任せろ。' : 'アタシもまだ朝飯食ってないぞ！';
     return completion({
       entrance: { speaker: 'C000147', text: 'パラムが盆を手に食堂へ入ってきた。' },
       blocks: [
-        { kind: 'speech', speaker: 'C000129', text: partner },
+        { kind: 'speech', speaker: 'C000129', text: 'アタシもまだ朝飯食ってないぞ！' },
         { kind: 'speech', speaker: 'シュカ', text: '若様、席を空けておいたぞ。' },
         { kind: 'speech', speaker: 'C000147', text: 'ミカドさん、何か温かいものはいかが？' },
       ],
     });
   });
   const result = await generateReply({ ...storySession, scene }, [], input, { ...deepInfraConfig, cast: groupCast, addressed, departed });
-  assert.equal(calls, 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(result.blocks.map(block => block.speaker ?? block.arrival),
     [undefined, 'C000129', 'shuka', 'C000147', 'C000147']);
   assert.deepEqual(result.characterVoices.map(actor => actor.id), ['C000129', 'shuka', 'C000147']);
   assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', text: 'おはよう' }] }, scene.participants, groupCast));
   assert.throws(() => validateBlocks({ blocks: [{ kind: 'speech', speaker: 'C000147', text: 'おはよう' }] }, scene.participants, groupCast));
+});
+
+test('スイが現れてもホムラをその場と会話の続きに残す', async t => {
+  const roster = { ...groupCast, C000130: { name: 'スイ' } };
+  const sceneBefore = { ...opening, participants: ['C000129'], companion: 'C000129' };
+  const input = parseInput('スイが現れる');
+  const { scene } = prepareScene(sceneBefore, input, roster, 'ミカド');
+  assert.deepEqual(scene.participants, ['C000129', 'C000130']);
+  assert.equal(scene.companion, 'C000129');
+  const history = [{ scene: sceneBefore, input: parseInput('どこへ行く？'),
+    blocks: [{ kind: 'speech', speaker: 'C000129', text: '食堂に用があるんだ。' }] }];
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const { messages } = JSON.parse(body);
+    assert.match(messages[0].content, /「ホムラ」は先ほどから同席し、「スイ」が今回加わりました/u);
+    assert.match(messages.find(message => message.role === 'assistant').content, /食堂に用がある/u);
+    return completion({ blocks: [
+      { kind: 'speech', speaker: 'C000130', text: 'お二人とも、食堂に向かわれるのですか？' },
+      { kind: 'speech', speaker: 'C000129', text: 'ああ、ちょうどその話をしてた。スイも行くか？' },
+    ] });
+  });
+  const reply = await generateReply({ ...storySession, scene }, history, input,
+    { ...deepInfraConfig, cast: roster, sceneBefore, speakAsMikado: true });
+  assert.deepEqual(reply.characterVoices.map(actor => actor.id), ['C000130', 'C000129']);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(prepareScene(scene, parseInput('スイ、用件は？'), roster, 'ミカド').scene.companion, 'C000130');
 });
 
 test('自動登場の候補を出さず、その場の話者だけで返答できる', async t => {
@@ -555,12 +571,9 @@ test('移動後に表記を正規化し、地の文に現れた候補をその�
   assert.equal(result.blocks[3].text, '若様、取り分けておくぞ。');
 });
 
-test('再試行でも曖昧な話者や無断の登場が残ると、確認できた台詞だけを使う', async t => {
+test('曖昧な話者や無断の登場を含む返信から、確認できた台詞だけを使う', async t => {
   const scene = { ...opening, place: '食堂', companion: 'C000129', participants: ['shuka', 'C000129'] };
-  let calls = 0;
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const { messages } = JSON.parse(options.body);
-    if (++calls === 2) assert.match(messages[0].content, /返信の1ブロック目の話者.*現在の話者は shuka（シュカ）、C000129（ホムラ）/);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
     return completion({ blocks: [
       { kind: 'speech', text: '誰の台詞か分かりません。' },
       { kind: 'speech', speaker: 'C000147', text: '登場を飛ばした台詞です。' },
@@ -569,30 +582,30 @@ test('再試行でも曖昧な話者や無断の登場が残ると、確認で�
   });
   const result = await generateReply({ ...storySession, scene }, [], parseInput('ホムラ、どこに座る？'),
     { ...deepInfraConfig, cast: groupCast, addressed: ['C000129'] });
-  assert.equal(calls, 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(result.blocks, [{ kind: 'speech', speaker: 'C000129', text: 'ミカド、この席が空いてるぞ。' }]);
 });
 
-test('提案が変わったときは履歴の重複を減らし、同じ台詞なら作り直す', async t => {
+test('提案が変わったときは履歴と出力の重複を除く', async t => {
   const newSpeech = { kind: 'speech', text: 'コーヒーか。若様、わらわが淹れよう。' };
   const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages } = JSON.parse(options.body);
     assert.deepEqual(messages.map(message => message.role), ['system', 'user', 'assistant', 'user']);
     assert.deepEqual(JSON.parse(messages.at(-1).content), coffeeInput);
     assert.equal(JSON.parse(messages[2].content).blocks.length, 2);
-    const retry = messages[0].content.includes('前回の生成は転載が含まれ');
-    const blocks = retry ? [repeatedNarration, newSpeech] : [repeatedSpeech];
-    return completion({ blocks });
+    return completion({ blocks: [repeatedSpeech, repeatedNarration, newSpeech] });
   });
   const reply = await generateReply(storySession, repeatedTurns, coffeeInput, deepInfraConfig);
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(reply.blocks, [{ ...newSpeech, speaker: 'shuka' }]);
 });
 
-test('再試行でも同じ台詞なら新しいターン用の返信を返さない', async t => {
+test('履歴の繰り返ししか返ってこなければ入力を残して再生成できる', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => completion({ blocks: [{ ...repeatedSpeech, text: '若様、わらわもお腹が空いて参った！' }] }));
-  await assert.rejects(generateReply(storySession, repeatedTurns, coffeeInput, deepInfraConfig), /繰り返しが続いた/);
-  assert.equal(fetch.mock.callCount(), 2);
+  const result = await generateReply(storySession, repeatedTurns, coffeeInput, deepInfraConfig);
+  assert.equal(result.replyStatus, 'empty');
+  assert.deepEqual(result.blocks, [{ ...coffeeInput[0], playerInput: true }]);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test('過去の返答とミカドの入力を連結した返信から新しいシュカの台詞だけを残す', async t => {
@@ -604,8 +617,7 @@ test('過去の返答とミカドの入力を連結した返信から新しい�
     { input: parseInput(echo.text), blocks: [greeting, repeatedNarration, echo] },
   ];
   const newSpeech = { kind: 'speech', text: '元気じゃよ、若様。返事が遅くなってすまぬ。' };
-  let calls = 0;
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
     const { messages } = JSON.parse(options.body);
     assert.match(messages[0].content, /"protagonist":"ミカド"/);
     assert.match(messages[0].content, /会話相手は「シュカ」/);
@@ -614,12 +626,11 @@ test('過去の返答とミカドの入力を連結した返信から新しい�
     assert.deepEqual(JSON.parse(messages.at(-1).content), latestInput);
     assert.deepEqual(JSON.parse(messages.find(message => message.role === 'assistant').content).blocks, [greeting, repeatedNarration]);
     const blocks = [greeting, repeatedNarration, echo, { kind: 'speech', text: '「どうした、具合でも悪いのか？」' }];
-    if (++calls === 1) blocks.push({ kind: 'narration', text: 'シュカは首をかしげる。' });
-    else blocks.push(newSpeech);
+    blocks.push(newSpeech);
     return completion({ blocks });
   });
   const reply = await generateReply(storySession, history, latestInput, deepInfraConfig);
-  assert.equal(calls, 2);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(reply.blocks, [{ ...newSpeech, speaker: 'shuka' }]);
 });
 
