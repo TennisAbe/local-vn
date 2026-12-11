@@ -20,6 +20,7 @@ import { memoryNoteLimit } from './story-memory.js';
 import { loadWorldLore } from './world-lore.js';
 import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from './world-assets.js';
 import { units as battleUnits } from './public/rpg/data.js';
+import { audioFiles } from './public/rpg/audio.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const host = process.env.HOST || '127.0.0.1';
@@ -414,8 +415,10 @@ const files = new Map([
   ['/rpg', ['rpg/index.html', 'text/html; charset=utf-8']],
   ['/rpg/', ['rpg/index.html', 'text/html; charset=utf-8']],
   ['/rpg/style.css', ['rpg/style.css', 'text/css; charset=utf-8']],
-  ...['game', 'data', 'rules', 'world', 'bestiary', 'dungeons', 'encounters'].map(name =>
+  ...['game', 'data', 'rules', 'world', 'bestiary', 'dungeons', 'encounters', 'audio'].map(name =>
     ['/rpg/' + name + '.js', ['rpg/' + name + '.js', 'text/javascript; charset=utf-8']]),
+  ...audioFiles.map(name => ['/rpg/audio/' + name,
+    ['rpg/audio/' + name, name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav']]),
   ...['arena', ...battleAssets].map(name =>
     ['/rpg/assets/' + name + '.webp', ['rpg/assets/' + name + '.webp', 'image/webp']]),
   ['/character-editor.js', ['character-editor.js', 'text/javascript; charset=utf-8']],

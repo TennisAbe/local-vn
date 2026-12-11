@@ -16,7 +16,7 @@
   <main>
     <header class="heading">
       <div><h1>星影の遠征</h1><p id="objective">星影の森を抜け、遺跡への道を開く。</p></div>
-      <div class="wallet"><span id="coins"></span><button id="save" type="button">冒険を保存</button></div>
+      <div class="wallet"><span id="coins"></span><div class="header-buttons"><button id="audio-settings" type="button" aria-haspopup="dialog">音量</button><button id="save" type="button">冒険を保存</button></div></div>
     </header>
     <section id="expedition" class="expedition" aria-label="フィールド">
       <div class="world panel">
@@ -71,6 +71,14 @@
   <dialog id="game-dialog" aria-labelledby="dialog-title">
     <div class="section-heading"><h2 id="dialog-title"></h2><button id="dialog-close" aria-label="閉じる" type="button">×</button></div>
     <div id="dialog-content"></div>
+  </dialog>
+  <dialog id="audio-dialog" aria-labelledby="audio-title">
+    <div class="section-heading"><h2 id="audio-title">音量</h2><button id="audio-close" type="button" aria-label="閉じる">×</button></div>
+    <div class="audio-controls">
+      <label>BGM <input id="music-volume" type="range" min="0" max="100"><output id="music-value" for="music-volume"></output></label>
+      <label>効果音 <input id="effect-volume" type="range" min="0" max="100"><output id="effect-value" for="effect-volume"></output></label>
+      <label class="audio-mute"><input id="audio-mute" type="checkbox"> 消音</label>
+    </div>
   </dialog>
 </body>
 </html>

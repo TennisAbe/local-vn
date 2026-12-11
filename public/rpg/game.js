@@ -1,3 +1,4 @@
+import { createAudio } from './audio.js';
 import { moves, shop, units } from './data.js';
 import { monsterFamilies } from './bestiary.js';
 import { columns, rows, floorAt, floorKey, stages } from './dungeons.js';
@@ -12,6 +13,32 @@ const $ = id => document.getElementById(id);
 const wait = millis => new Promise(resolve => setTimeout(resolve, millis));
 const asset = file => '/rpg/assets/' + file + '.webp';
 const dialog = $('game-dialog');
+const audioDialog = $('audio-dialog');
+const audio = createAudio();
+const menuOpen = () => dialog.open || audioDialog.open;
+
+for (const input of ['click','keydown']) document.addEventListener(input,audio.unlock,true);
+document.addEventListener('visibilitychange',audio.visibility);
+
+function syncAudioControls() {
+  const { music, effects, muted } = audio.settings();
+  $('music-volume').value = music;
+  $('effect-volume').value = effects;
+  $('music-value').textContent = music + '%';
+  $('effect-value').textContent = effects + '%';
+  $('audio-mute').checked = muted;
+}
+
+$('audio-settings').addEventListener('click', () => {
+  syncAudioControls();
+  audioDialog.showModal();
+});
+$('audio-close').addEventListener('click', () => audioDialog.close());
+audioDialog.addEventListener('input', () => {
+  audio.update({ music: $('music-volume').valueAsNumber, effects: $('effect-volume').valueAsNumber,
+    muted: $('audio-mute').checked });
+  syncAudioControls();
+});
 let stored;
 try { stored = localStorage.getItem(saveKey); } catch {}
 const state = restore(stored);
@@ -76,6 +103,7 @@ function sprite(id, side = 'allies') {
 }
 
 function renderField() {
+  audio.track(state.stage === 'ruin' ? 'ruins' : 'forest');
   $('location').textContent = stages[state.stage].name + ' ' + state.floor + 'F';
   $('field-position').textContent = floorAt(state).name + (state.cleared.includes('eclipse') ? ' ・ 遠征完了' : '');
   $('objective').textContent = state.cleared.includes('eclipse') ? '星蝕の番人を倒し、遠征を終えた。' : floorAt(state).landmark;
@@ -102,7 +130,7 @@ function animate(time) {
 }
 requestAnimationFrame(animate);
 setInterval(() => {
-  if (active || dialog.open || document.hidden) return;
+  if (active || menuOpen() || document.hidden) return;
   const time=performance.now();
   const enemy=advancePopulation(population(),state,time);
   if (enemy) startContact(enemy,[state.x,state.y]);
@@ -174,7 +202,7 @@ function startContact(symbol,previous) {
 }
 
 function step(x,y) {
-  if (active || dialog.open || !walkable(state,x,y)) return false;
+  if (active || menuOpen() || !walkable(state,x,y)) return false;
   const previous=[state.x,state.y];
   [state.x,state.y]=[x,y];
   const layout=floorAt(state);
@@ -191,6 +219,7 @@ function step(x,y) {
       state.stage=exit.stage ?? state.stage;
       state.floor=exit.floor;
       [state.x,state.y]=exit.arrival;
+      void audio.play('steps');
       fieldMessage(stages[state.stage].name+' '+state.floor+'F「'+floorAt(state).name+'」に着きました。');
       renderField();
       save();
@@ -200,6 +229,7 @@ function step(x,y) {
   const key=floorKey(state.stage,state.floor);
   if (same(layout.chest.at,x,y) && !state.opened.includes(key)) {
     state.opened.push(key);
+    void audio.play('treasure');
     state.items[layout.chest.item]+=1;
     state.coins+=layout.chest.coins;
     fieldMessage('宝箱から'+shop[layout.chest.item].name+'と '+layout.chest.coins+' G を手に入れた。');
@@ -211,7 +241,7 @@ function step(x,y) {
 }
 
 async function walkTo(x, y) {
-  if (walking || active || dialog.open) return;
+  if (walking || active || menuOpen()) return;
   const route = shortestPath(state,state.x,state.y,x,y);
   walking = true;
   try {
@@ -224,6 +254,8 @@ async function walkTo(x, y) {
 
 function begin(encounter) {
   active = startBattle(state, encounter);
+  audio.track(encounter.boss ? 'boss' : 'battle');
+  void audio.play('encounter');
   encounterSummary = null;
   commands = {};
   orderIndex = 0;
@@ -319,8 +351,17 @@ async function round() {
     const event = takeAction(active, turn);
     if (!event) continue;
     battleNotice(event.text);
-    cue(event.person,'attack');
+    const guarding = event.move.target === 'self';
+    if (guarding) void audio.play('guard');
+    else {
+      cue(event.person,'attack');
+      if (!event.hits[0]?.heal) void audio.play(event.move.element ? 'cast' : 'slash');
+    }
     await wait(150);
+    if (event.hits.length) {
+      const sound = event.hits[0].heal ? 'heal' : event.hits.some(hit => hit.weak) ? 'weak' : 'hit';
+      void audio.play(sound);
+    }
     for (const hit of event.hits) cue(hit.victim, hit.heal ? 'idle' : 'hit', hit);
     if (event.hits.length) {
       battleNotice(event.hits.map(hit => hit.heal ? `${hit.victim.name}の${hit.field.toUpperCase()} +${hit.amount}`
@@ -344,7 +385,10 @@ async function round() {
 }
 
 function conclude() {
+  if (audioDialog.open) audioDialog.close();
   encounterSummary = finishBattle(state,active);
+  audio.track(null);
+  void audio.play(encounterSummary.outcome === 'loss' ? 'defeat' : 'victory');
   if (encounterSummary.outcome === 'win') removeSymbol(population(),engagedSymbol,performance.now());
   save();
   $('retreat').disabled = true;
@@ -427,7 +471,7 @@ const direction = { ArrowLeft:[-1,0], a:[-1,0], ArrowRight:[1,0], d:[1,0],
   ArrowUp:[0,-1], w:[0,-1], ArrowDown:[0,1], s:[0,1] };
 document.addEventListener('keydown', event => {
   const movement = direction[event.key];
-  if (!movement || event.ctrlKey || event.metaKey || active || dialog.open || walking) return;
+  if (!movement || event.ctrlKey || event.metaKey || active || menuOpen() || walking) return;
   event.preventDefault();
   step(state.x+movement[0], state.y+movement[1]);
 });
@@ -456,6 +500,7 @@ $('dialog-content').addEventListener('click', event => {
   if (data.recruit && encounterSummary?.offer === data.recruit && recruit(state,data.recruit,active.encounter.level ?? 1)) {
     button.replaceWith(Object.assign(document.createElement('p'), { textContent: units[data.recruit].name + 'が控えに加わった。' }));
     encounterSummary.offer = null;
+    void audio.play('treasure');
     save();
   }
   if (data.roster && editParty(state,data.roster)) {
@@ -467,11 +512,12 @@ $('dialog-content').addEventListener('click', event => {
     const field = data.use === 'herb' ? 'hp' : 'mp';
     member[field] = Math.min(stats(data.member,member.level)[field],member[field]+moves[data.use].power);
     state.items[data.use] -= 1;
+    void audio.play('heal');
     save(); renderField(); showInventory();
     fieldMessage(units[data.member].name + 'に' + shop[data.use].name + 'を使った。');
   }
   if (data.rest !== undefined) {
-    rest(state); save(); renderField(); dialog.close(); fieldMessage('一行は野営地で休み、HPとMPが全回復した。');
+    rest(state); void audio.play('heal'); save(); renderField(); dialog.close(); fieldMessage('一行は野営地で休み、HPとMPが全回復した。');
   }
   if (data.buy && state.coins >= shop[data.buy].price) {
     state.coins -= shop[data.buy].price;

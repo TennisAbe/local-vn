@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { units } from './public/rpg/data.js';
 import { wildUnits } from './public/rpg/bestiary.js';
+import { audioSettings } from './public/rpg/audio.js';
 import { floorAt, stages } from './public/rpg/dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, poolFor, removeSymbol, respawnDelay } from './public/rpg/encounters.js';
 import { editParty, finishBattle, learned, living, newGame, restore, startBattle, stats, takeAction, turnQueue } from './public/rpg/rules.js';
@@ -9,6 +10,12 @@ import { shortestPath, walkable } from './public/rpg/world.js';
 
 const fixed = () => .5;
 const training = { id: 'training', foes: ['scarab','fox','bloom','scarab'], xp:35, coins:22, recruit:'fox', repeatable:true };
+
+test('RPGの消音と音量を復元し、不正な設定は安全な範囲に収める', () => {
+  assert.deepEqual(audioSettings('{"music":0,"effects":71,"muted":true}'), { music:0, effects:71, muted:true });
+  assert.deepEqual(audioSettings('{"music":-9,"effects":190,"muted":"false"}'), { music:0, effects:100, muted:false });
+  assert.deepEqual(audioSettings('{'), { music:52, effects:64, muted:false });
+});
 
 test('シンボルの戦闘は味方と敵を最大4人に制限する', () => {
   const game = newGame();
