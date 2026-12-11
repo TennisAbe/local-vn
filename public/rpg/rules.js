@@ -1,4 +1,5 @@
-import { moves, stages, units } from './data.js';
+import { moves, units } from './data.js';
+import { columns, rows, floorAt, stages } from './dungeons.js';
 
 export const partyLimit = 4;
 export const saveKey = 'noctalith:rpg:v1';
@@ -25,7 +26,7 @@ export function recruit(state, id, level = 1) {
 }
 
 export function newGame() {
-  const state = { version: 1, stage: 'wood', x: 4, y: 8, coins: 15, items: { herb: 3, ether: 1 },
+  const state = { version: 2, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items: { herb: 3, ether: 1 },
     members: {}, party: ['mikado', 'homura', 'shuka', 'sui'], cleared: [], opened: [], wins: 0 };
   for (const id of [...state.party, 'fuu']) recruit(state, id);
   return state;
@@ -34,9 +35,16 @@ export function newGame() {
 export function restore(json) {
   try {
     const state = JSON.parse(json);
-    if (state?.version !== 1 || !Object.hasOwn(stages, state.stage)
-        || !Number.isInteger(state.x) || state.x < 1 || state.x > 25
-        || !Number.isInteger(state.y) || state.y < 1 || state.y > 15
+    if (state?.version === 1 && Object.hasOwn(stages,state.stage)) {
+      state.version = 2;
+      state.floor = 1;
+      [state.x,state.y] = floorAt(state).camp;
+      if (Array.isArray(state.opened)) state.opened = state.opened.map(id => id + ':1');
+    }
+    if (state?.version !== 2 || !Object.hasOwn(stages, state.stage)
+        || !Number.isInteger(state.floor) || state.floor < 1 || state.floor > stages[state.stage].floors.length
+        || !Number.isInteger(state.x) || state.x < 1 || state.x >= columns-1
+        || !Number.isInteger(state.y) || state.y < 1 || state.y >= rows-1
         || !Number.isInteger(state.coins) || state.coins < 0
         || !Number.isInteger(state.wins) || state.wins < 0
         || !Array.isArray(state.cleared) || !Array.isArray(state.opened)
@@ -104,8 +112,8 @@ export function actionTargets(battle, source, id) {
 }
 
 function enemyCommand(battle, person, rng) {
-  const skill = learned(person.type, person.level).find(id => moves[id].cost <= person.mp && !moves[id].target.startsWith('all'));
-  const id = skill && rng() < .29 ? skill : 'strike';
+  const skills = learned(person.type,person.level).filter(id => moves[id].cost <= person.mp && !moves[id].target.startsWith('all'));
+  const id = skills.length && rng() < .27 ? skills[Math.floor(rng()*skills.length)] : 'strike';
   const targets = actionTargets(battle, person, id);
   return { id, target: targets[Math.floor(rng() * targets.length)]?.key };
 }
@@ -159,12 +167,12 @@ export function finishBattle(state, battle) {
   for (const { type, hp, mp } of battle.allies) Object.assign(state.members[type], { hp, mp });
   if (outcome === 'loss') {
     state.coins = Math.floor(state.coins * .75);
-    [state.x, state.y] = stages[state.stage].camp;
+    [state.x, state.y] = floorAt(state).camp;
     rest(state);
     return { outcome };
   }
   const { encounter } = battle;
-  state.cleared.push(encounter.id);
+  if (!encounter.repeatable && !state.cleared.includes(encounter.id)) state.cleared.push(encounter.id);
   state.wins += 1;
   state.coins += encounter.coins;
   const growth = [];
@@ -184,7 +192,7 @@ export function finishBattle(state, battle) {
     member.mp += after.mp - before.mp;
     growth.push({ id, level: member.level, skills: learned(id, member.level).filter(skill => !known.includes(skill)) });
   }
-  const unlocks = (encounter.id === 'tracks' ? ['rai', 'chika'] : encounter.id === 'moss' ? ['yuki', 'hikari', 'yami'] : [])
+  const unlocks = (state.wins === 1 || encounter.id === 'tracks' ? ['rai', 'chika'] : encounter.id === 'moss' ? ['yuki', 'hikari', 'yami'] : [])
     .filter(id => recruit(state, id, encounter.id === 'moss' ? 2 : 1));
   return { outcome, xp: encounter.xp, coins: encounter.coins, growth, unlocks,
     offer: encounter.recruit && !Object.hasOwn(state.members, encounter.recruit) ? encounter.recruit : null };

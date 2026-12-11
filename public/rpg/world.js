@@ -1,77 +1,106 @@
-import { stages } from './data.js';
+import { columns, rows, floorAt, floorKey, stages } from './dungeons.js';
 
-export const columns = 27;
-export const rows = 17;
 export const tile = 24;
+export const viewColumns = 21;
+export const viewRows = 13;
+export const directions = [[1,0],[-1,0],[0,1],[0,-1]];
 const size = columns * rows;
-const maps = {};
-const index = (x, y) => y * columns + x;
+const maps = new Map();
+const reachable = new Map();
+const index = (x,y) => y * columns + x;
 const gridNoise = (x, y, n = 0) => ((Math.imul(x + n + 314, 116531) ^ Math.imul(y + 689, 3209913)) >>> 3) % 97;
-const directions = [[1,0], [-1,0], [0,1], [0,-1]];
+const passable = new Set(['grass','road','bridge']);
 
-function terrain(stage) {
-  const tiles = Array(size).fill('grass');
-  function rectangle(x1, y1, x2, y2, kind) {
-    for (let y = y1; y <= y2; y++) for (let x = x1; x <= x2; x++) tiles[index(x, y)] = kind;
+function terrain(stage, floor, layout) {
+  const tiles = Array(size).fill('forest');
+  function paint(x, y, kind) {
+    if (x > 0 && x < columns - 1 && y > 0 && y < rows - 1) tiles[index(x,y)] = kind;
   }
-  rectangle(0, 0, 26, 0, 'forest');
-  rectangle(0, 16, 26, 16, 'forest');
-  rectangle(0, 1, 0, 15, 'forest');
-  rectangle(26, 1, 26, 15, 'forest');
-  for (let y = 1; y < 16; y++) {
-    for (let x = 1; x < 26; x++) {
-      if (gridNoise(x, y) < 15) tiles[index(x, y)] = 'forest';
+  function square(x1,y1,x2,y2,kind) {
+    for (let y=y1; y<=y2; y++) for (let x=x1; x<=x2; x++) paint(x,y,kind);
+  }
+  const pattern = stage === 'wood' ? floor * 11 : floor * 17 + 7;
+  for (let y=1; y<rows-1; y++) {
+    for (let x=1; x<columns-1; x++) {
+      if (gridNoise(x,y,pattern) >= 29) paint(x,y,'grass');
     }
   }
-  if (stage === 'wood') {
-    rectangle(14, 1, 15, 15, 'water');
-    rectangle(1, 7, 13, 9, 'road');
-    rectangle(16, 7, 25, 9, 'road');
-    rectangle(14, 7, 15, 9, 'bridge');
-    rectangle(7, 5, 9, 7, 'road');
-    rectangle(18, 5, 20, 7, 'road');
-    rectangle(5, 10, 8, 12, 'grass');
-  } else {
-    rectangle(1, 7, 25, 9, 'road');
-    rectangle(16, 8, 18, 12, 'road');
-    rectangle(17, 5, 19, 7, 'road');
-    rectangle(10, 1, 12, 6, 'water');
-    rectangle(20, 10, 23, 13, 'water');
-    rectangle(3, 3, 6, 6, 'grass');
+  for (const area of layout.water) square(...area,'water');
+  function route(x,y) {
+    for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++) {
+      const xx=x+dx;
+      const yy=y+dy;
+      paint(xx,yy,tiles[index(xx,yy)] === 'water' || tiles[index(xx,yy)] === 'bridge' ? 'bridge' : 'road');
+    }
+  }
+  for (const path of layout.road) {
+    let [x,y]=path[0];
+    route(x,y);
+    for (const [goalX,goalY] of path.slice(1)) {
+      while (x !== goalX) { x += Math.sign(goalX-x); route(x,y); }
+      while (y !== goalY) { y += Math.sign(goalY-y); route(x,y); }
+    }
+  }
+  for (const [x,y] of layout.rooms) {
+    square(x-1,y-1,x+1,y+1,'road');
   }
   return tiles;
 }
 
-for (const stage of Object.keys(stages)) maps[stage] = terrain(stage);
-
-export function walkable(stage, x, y) {
-  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < columns && y >= 0 && y < rows
-    && ['grass','road','bridge'].includes(maps[stage]?.[index(x, y)]);
+for (const [stage, entry] of Object.entries(stages)) {
+  entry.floors.forEach((layout,i) => maps.set(floorKey(stage,i+1),terrain(stage,i+1,layout)));
 }
 
-export function shortestPath(stage, x, y, goalX, goalY) {
-  if (!walkable(stage, goalX, goalY)) return [];
-  const origin = index(x, y);
-  const goal = index(goalX, goalY);
-  const parents = new Map([[origin, null]]);
-  const queue = [[x, y]];
-  for (const [cx, cy] of queue) {
-    const current = index(cx, cy);
-    if (current === goal) {
-      const route = [];
-      for (let step = goal; step !== origin; step = parents.get(step)) route.unshift([step % columns, Math.floor(step / columns)]);
-      return route;
-    }
-    for (const [dx, dy] of directions) {
-      const nx = cx + dx;
-      const ny = cy + dy;
-      const next = index(nx, ny);
-      if (!walkable(stage, nx, ny) || parents.has(next)) continue;
-      parents.set(next, current);
-      queue.push([nx, ny]);
+export function walkable(state, x, y) {
+  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < columns && y >= 0 && y < rows
+    && passable.has(maps.get(floorKey(state.stage,state.floor))?.[index(x,y)]);
+}
+
+function traverse(state, x, y, goal) {
+  const parents = new Map([[index(x,y),null]]);
+  const cells = [[x,y]];
+  for (const [cx,cy] of cells) {
+    const current=index(cx,cy);
+    if (current === goal) break;
+    for (const [dx,dy] of directions) {
+      const nx=cx+dx;
+      const ny=cy+dy;
+      const next=index(nx,ny);
+      if (!walkable(state,nx,ny) || parents.has(next)) continue;
+      parents.set(next,current);
+      cells.push([nx,ny]);
     }
   }
-  return [];
+  return { parents,cells };
+}
+
+export function reachableCells(state) {
+  const key=floorKey(state.stage,state.floor);
+  if (!reachable.has(key)) reachable.set(key,traverse(state,...floorAt(state).camp).cells);
+  return reachable.get(key);
+}
+
+export function shortestPath(state, x, y, goalX, goalY) {
+  if (!walkable(state,goalX,goalY)) return [];
+  const goal=index(goalX,goalY);
+  const { parents }=traverse(state,x,y,goal);
+  if (!parents.has(goal)) return [];
+  const route=[];
+  for (let p=goal; parents.get(p)!==null; p=parents.get(p)) route.unshift([p%columns,Math.floor(p/columns)]);
+  return route;
+}
+
+export function camera(canvas, state) {
+  const wide=canvas.width===columns*tile;
+  return wide ? [0,0] : [
+    Math.min(columns-viewColumns,Math.max(0,state.x-Math.floor(viewColumns/2))),
+    Math.min(rows-viewRows,Math.max(0,state.y-Math.floor(viewRows/2))),
+  ];
+}
+
+export function tileAt(canvas, state, fractionX, fractionY) {
+  const [x,y]=camera(canvas,state);
+  return [x+Math.floor(fractionX*canvas.width/tile),y+Math.floor(fractionY*canvas.height/tile)];
 }
 
 const scenes = {
@@ -97,8 +126,10 @@ function tree(ctx, x, y, colors, n) {
   if (n % 3 === 0) ink(ctx, '#b5845b', x + 16, y + 10, 2, 2);
 }
 
-function ground(stage) {
-  if (backdrop.has(stage)) return backdrop.get(stage);
+function ground(state) {
+  const { stage, floor }=state;
+  const key=floorKey(stage,floor);
+  if (backdrop.has(key)) return backdrop.get(key);
   const image = document.createElement('canvas');
   image.width = columns * tile;
   image.height = rows * tile;
@@ -108,8 +139,8 @@ function ground(stage) {
     for (let x = 0; x < columns; x++) {
       const xx = x * tile;
       const yy = y * tile;
-      const n = gridNoise(x, y);
-      const kind = maps[stage][index(x, y)];
+      const n = gridNoise(x,y,floor*13);
+      const kind = maps.get(key)[index(x,y)];
       ink(ctx, colors.grass[n % 3], xx, yy, tile, tile);
       if (kind === 'forest') {
         tree(ctx, xx, yy, colors.leaf, n);
@@ -133,7 +164,7 @@ function ground(stage) {
       }
     }
   }
-  backdrop.set(stage, image);
+  backdrop.set(key, image);
   return image;
 }
 
@@ -147,8 +178,8 @@ function mark(ctx, position, label, color, offset = 0) {
   ctx.fillText(label, x, y - 9 + offset);
 }
 
-function sceneObjects(ctx, state, time, images) {
-  const { camp, chest, encounters, portal } = stages[state.stage];
+function sceneObjects(ctx, state, time, imageFor, symbols) {
+  const { camp, chest, exits } = floorAt(state);
   const [cx, cy] = camp.map(n => n * tile);
   ink(ctx, '#27282a', cx + 3, cy + 9, 17, 12);
   ink(ctx, '#a48a63', cx + 6, cy + 5, 12, 13);
@@ -157,48 +188,55 @@ function sceneObjects(ctx, state, time, images) {
   mark(ctx, camp, '⌂', '#f0c982');
 
   const [tx, ty] = chest.at.map(n => n * tile);
-  const opened = state.opened.includes(state.stage);
+  const opened = state.opened.includes(floorKey(state.stage,state.floor));
   ink(ctx, '#30242e', tx + 4, ty + 10, 17, 10);
   ink(ctx, opened ? '#695d50' : '#b19962', tx + 5, ty + 7, 15, 9);
   ink(ctx, '#5a4438', tx + 5, ty + 12, 15, 2);
   if (!opened) ink(ctx, '#ffe0a0', tx + 11, ty + 10, 3, 5);
 
-  const [px, py] = portal.at.map(n => n * tile);
-  ink(ctx, '#30283b', px + 1, py + 7, 22, 14);
-  ink(ctx, '#9f8077', px + 2, py + 5, 4, 14);
-  ink(ctx, '#9f8077', px + 18, py + 5, 4, 14);
-  ink(ctx, '#b69583', px + 5, py + 2, 14, 4);
-  const unlocked = !portal.needs || state.cleared.includes(portal.needs);
-  ink(ctx, unlocked ? '#68ada3' : '#514455', px + 8, py + 8, 8, 11);
-  mark(ctx, portal.at, '↗', unlocked ? '#a6f6d1' : '#edd1a5');
+  for (const exit of exits) {
+    const [x,y]=exit.at.map(n=>n*tile);
+    const unlocked=!exit.needs || state.cleared.includes(exit.needs);
+    ink(ctx,'#30283b',x+1,y+7,22,14);
+    ink(ctx,'#9f8077',x+2,y+5,4,14);
+    ink(ctx,'#9f8077',x+18,y+5,4,14);
+    ink(ctx,'#b69583',x+5,y+2,14,4);
+    ink(ctx,unlocked?'#68ada3':'#514455',x+8,y+8,8,11);
+    mark(ctx,exit.at,exit.stage?'↗':exit.floor>state.floor?'↓':'↑',unlocked?'#a6f6d1':'#edd1a5');
+  }
 
-  for (const enemy of encounters) {
-    if (state.cleared.includes(enemy.id)) continue;
-    const [x,y] = enemy.at.map(n => n * tile);
-    const bob = Math.round(Math.sin(time / 255 + x) * 2);
-    ink(ctx, '#17202baf', x + 3, y + 18, 22, 5);
-    const sprite = images[enemy.icon];
-    if (sprite?.complete && sprite.naturalWidth) ctx.drawImage(sprite, x - 6, y - 8 + bob, 35, 33);
-    else ink(ctx, '#c67969', x + 7, y + 7 + bob, 12, 13);
-    mark(ctx, enemy.at, enemy.boss ? '◆' : '!', enemy.boss ? '#edc889' : '#ffaba1', bob - 4);
+  for (const enemy of symbols) {
+    const position=[enemy.x,enemy.y];
+    const [x,y]=position.map(n=>n*tile);
+    const bob=Math.round(Math.sin(time/255+x)*2);
+    if (enemy.boss) ink(ctx,'#9c694f78',x,y+19,24,5);
+    ink(ctx,'#17202baf',x+3,y+18,22,5);
+    const sprite=imageFor(enemy.icon);
+    if (sprite?.complete && sprite.naturalWidth) ctx.drawImage(sprite,x-6,y-8+bob,35,33);
+    else ink(ctx,'#c67969',x+7,y+7+bob,12,13);
+    mark(ctx,position,enemy.boss?'◆':'!',enemy.boss?'#edc889':'#ffaba1',bob-4);
   }
 }
 
-export function drawWorld(canvas, state, time, images) {
+export function drawWorld(canvas, state, time, imageFor, symbols) {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(ground(state.stage), 0, 0);
-  sceneObjects(ctx, state, time, images);
+  const [left,top]=camera(canvas,state).map(value=>value*tile);
+  ctx.save();
+  ctx.translate(-left,-top);
+  ctx.drawImage(ground(state),0,0);
+  sceneObjects(ctx,state,time,imageFor,symbols);
   const x = state.x * tile;
   const y = state.y * tile;
   ink(ctx, '#d4b87588', x + 1, y + 21, tile - 2, 2);
   ink(ctx, '#111824c9', x + 4, y + 18, 16, 5);
-  const hero = images.mikado;
+  const hero = imageFor('mikado');
   if (hero?.complete && hero.naturalWidth) ctx.drawImage(hero, 0, 0, 224, 184, x - 5, y - 12, 37, 35);
   else {
     ink(ctx, '#e0e3ed', x + 8, y + 3, 8, 7);
     ink(ctx, '#7f89ac', x + 6, y + 10, 12, 10);
   }
+  ctx.restore();
   const border = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, canvas.height / 3,
     canvas.width / 2, canvas.height / 2, canvas.width * .57);
   border.addColorStop(0, 'transparent');

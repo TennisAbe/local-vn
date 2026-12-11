@@ -1,3 +1,5 @@
+import { wildUnits } from './bestiary.js';
+
 const technique = (name, cost, power, options = {}) => ({ name, cost, power, target: 'enemy', ...options });
 
 export const moves = {
@@ -43,28 +45,8 @@ export const units = {
   bloom: character('棘つぼみ', 'bloom', 16, 6, 7, 3, 7, [[1, 'poison']], { weak: 'fire', wild: true }),
   golem: character('苔の衛兵', 'golem', 36, 5, 11, 8, 4, [[2, 'dust']], { weak: 'water', wild: true }),
   moth: character('夜灰蛾', 'moth', 27, 9, 11, 4, 14, [[2, 'shade']], { weak: 'light', wild: true }),
-  warden: character('星蝕の番人', 'warden', 61, 13, 13, 7, 7, [[1, 'wail']], { weak: 'light', wild: true }),
+  warden: character('星蝕の番人', 'warden', 75, 19, 15, 8, 10, [[1, 'wail'], [4, 'shade']], { weak: 'light', wild: true }),
+  ...wildUnits,
 };
 
 export const shop = { herb: { name: '星摘み草', price: 9 }, ether: { name: '月のしずく', price: 14 } };
-
-export const stages = {
-  wood: {
-    name: '星影の森', camp: [4, 8], chest: { at: [8, 5], item: 'herb', coins: 12 },
-    portal: { at: [25, 8], to: 'ruin', needs: 'moss' },
-    encounters: [
-      { id: 'tracks', at: [9, 8], name: '晶の群れ', icon: 'scarab', foes: ['scarab', 'fox', 'bloom', 'scarab'], xp: 35, coins: 22, recruit: 'fox' },
-      { id: 'grove', at: [19, 5], name: '茂みの影', icon: 'bloom', foes: ['bloom', 'fox', 'bloom'], xp: 33, coins: 18, recruit: 'bloom' },
-      { id: 'moss', at: [23, 8], name: '森の門番', icon: 'golem', foes: ['golem', 'golem', 'bloom'], level: 2, xp: 62, coins: 35, recruit: 'golem', boss: true },
-    ],
-  },
-  ruin: {
-    name: '灰燼の回廊', camp: [4, 8], chest: { at: [17, 12], item: 'ether', coins: 20 },
-    portal: { at: [2, 8], to: 'wood' },
-    encounters: [
-      { id: 'wings', at: [9, 8], name: '灰翼の群れ', icon: 'moth', foes: ['moth', 'bloom', 'moth', 'golem'], level: 2, xp: 54, coins: 32, recruit: 'moth' },
-      { id: 'debris', at: [18, 5], name: '残骸の護り手', icon: 'golem', foes: ['golem', 'moth', 'golem'], level: 2, xp: 55, coins: 30 },
-      { id: 'eclipse', at: [23, 8], name: '星蝕の番人', icon: 'warden', foes: ['warden', 'moth', 'golem', 'moth'], level: 3, xp: 100, coins: 80, boss: true },
-    ],
-  },
-};

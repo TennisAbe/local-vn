@@ -1,9 +1,12 @@
-import { moves, shop, stages, units } from './data.js';
+import { moves, shop, units } from './data.js';
+import { monsterFamilies } from './bestiary.js';
+import { columns, rows, floorAt, floorKey, stages } from './dungeons.js';
+import { advancePopulation, createPopulation, describeEncounter, enemyAt, removeSymbol } from './encounters.js';
 import {
   actionTargets, actions, editParty, finishBattle, learned, living, nextLevel, partyLimit, recruit,
   rest, restore, result, saveKey, startBattle, stats, takeAction, turnQueue,
 } from './rules.js';
-import { drawWorld, shortestPath, tile, walkable } from './world.js';
+import { drawWorld, shortestPath, tile, tileAt, viewColumns, viewRows, walkable } from './world.js';
 
 const $ = id => document.getElementById(id);
 const wait = millis => new Promise(resolve => setTimeout(resolve, millis));
@@ -12,15 +15,31 @@ const dialog = $('game-dialog');
 let stored;
 try { stored = localStorage.getItem(saveKey); } catch {}
 const state = restore(stored);
-if (!walkable(state.stage, state.x, state.y)) [state.x, state.y] = stages[state.stage].camp;
-const images = {};
-for (const [id, unit] of Object.entries(units)) {
-  if (unit.wild || id === 'mikado') {
-    const image = new Image();
-    image.src = asset(unit.sprite + (unit.wild ? '' : '-idle'));
-    images[id] = image;
+if (!walkable(state,state.x,state.y)) [state.x,state.y]=floorAt(state).camp;
+const images={};
+const floors=new Map();
+
+function imageFor(id) {
+  if (!images[id]) {
+    const unit=units[id];
+    const image=new Image();
+    image.src=asset(unit.sprite+(unit.wild?'':'-idle'));
+    images[id]=image;
   }
+  return images[id];
 }
+
+function population() {
+  const key=floorKey(state.stage,state.floor);
+  if (!floors.has(key)) floors.set(key,createPopulation(state));
+  return floors.get(key);
+}
+
+function paintField(time) {
+  drawWorld($('map'),state,time,imageFor,population().symbols);
+}
+
+let engagedSymbol;
 let walking = false;
 let active;
 let beforeBattle;
@@ -57,11 +76,9 @@ function sprite(id, side = 'allies') {
 }
 
 function renderField() {
-  $('location').textContent = stages[state.stage].name;
-  $('field-position').textContent = state.cleared.includes('eclipse') ? '遠征完了' : '探索中';
-  $('objective').textContent = state.cleared.includes('eclipse') ? '星蝕の番人を倒し、遠征を終えた。'
-    : state.stage === 'ruin' ? '遺跡の奥で、星蝕の番人を倒す。'
-    : '星影の森を抜け、遺跡への道を開く。';
+  $('location').textContent = stages[state.stage].name + ' ' + state.floor + 'F';
+  $('field-position').textContent = floorAt(state).name + (state.cleared.includes('eclipse') ? ' ・ 遠征完了' : '');
+  $('objective').textContent = state.cleared.includes('eclipse') ? '星蝕の番人を倒し、遠征を終えた。' : floorAt(state).landmark;
   $('coins').textContent = state.coins + ' G';
   $('party-count').textContent = state.party.length + ' / ' + partyLimit;
   $('party').innerHTML = state.party.map(id => {
@@ -76,14 +93,20 @@ function renderField() {
       </div>
     </article>`;
   }).join('');
-  drawWorld($('map'), state, performance.now(), images);
+  paintField(performance.now());
 }
 
 function animate(time) {
-  if (!active && !document.hidden) drawWorld($('map'), state, time, images);
+  if (!active && !document.hidden) paintField(time);
   setTimeout(() => requestAnimationFrame(animate), 38);
 }
 requestAnimationFrame(animate);
+setInterval(() => {
+  if (active || dialog.open || document.hidden) return;
+  const time=performance.now();
+  const enemy=advancePopulation(population(),state,time);
+  if (enemy) startContact(enemy,[state.x,state.y]);
+},760);
 
 function open(title, content) {
   $('dialog-title').textContent = title;
@@ -124,46 +147,72 @@ function showCamp() {
       <button type="button" data-buy="${id}" ${state.coins >= entry.price ? '' : 'disabled'}>${entry.price} G で買う</button></div>`).join('')}`);
 }
 
+const elements={fire:'炎',water:'水・氷',wind:'風',earth:'土',light:'光・雷',dark:'闇'};
+function showBestiary(selection=0) {
+  const current=monsterFamilies[selection] ?? monsterFamilies[0];
+  open('魔物図鑑',`<label class="catalog-filter">系統 <select id="monster-family">
+    ${monsterFamilies.map((family,index)=>`<option value="${index}" ${family===current?'selected':''}>${family.name}</option>`).join('')}
+    </select> 100種</label>
+    <div class="catalog-list">${current.designs.map(({key,name})=>`<article class="catalog-entry">
+      <img src="${asset(key)}" alt="" loading="lazy"><b>${name}</b><p><small>弱点 ${elements[units[key].weak]}</small></p>
+    </article>`).join('')}</div>`);
+}
+$('bestiary').addEventListener('click',()=>showBestiary());
+$('dialog-content').addEventListener('change',event=>{
+  if (event.target.id==='monster-family') {
+    showBestiary(Number(event.target.value));
+    $('monster-family').focus();
+  }
+});
+
 function same([x,y], ax, ay) { return x === ax && y === ay; }
 
-function step(x, y) {
-  if (active || dialog.open || !walkable(state.stage, x, y)) return false;
-  const previous = [state.x, state.y];
-  [state.x, state.y] = [x,y];
-  const stage = stages[state.stage];
-  const encounter = stage.encounters.find(e => same(e.at, x,y) && !state.cleared.includes(e.id));
-  if (encounter) {
-    beforeBattle = previous;
-    begin(encounter);
+function startContact(symbol,previous) {
+  beforeBattle=previous;
+  engagedSymbol=symbol;
+  begin(describeEncounter(symbol,state));
+}
+
+function step(x,y) {
+  if (active || dialog.open || !walkable(state,x,y)) return false;
+  const previous=[state.x,state.y];
+  [state.x,state.y]=[x,y];
+  const layout=floorAt(state);
+  const threat=enemyAt(population(),x,y,performance.now());
+  if (threat) {
+    startContact(threat,previous);
     return false;
   }
-  if (same(stage.portal.at,x,y)) {
-    if (stage.portal.needs && !state.cleared.includes(stage.portal.needs)) {
-      fieldMessage('森の門番を倒すと、先へ進めます。');
+  const exit=layout.exits.find(candidate=>same(candidate.at,x,y));
+  if (exit) {
+    if (exit.needs && !state.cleared.includes(exit.needs)) {
+      fieldMessage('森の門番を倒すと、この門を通れます。');
     } else {
-      state.stage = stage.portal.to;
-      [state.x,state.y] = stages[state.stage].camp;
-      fieldMessage(stages[state.stage].name + 'に着きました。');
+      state.stage=exit.stage ?? state.stage;
+      state.floor=exit.floor;
+      [state.x,state.y]=exit.arrival;
+      fieldMessage(stages[state.stage].name+' '+state.floor+'F「'+floorAt(state).name+'」に着きました。');
       renderField();
       save();
       return false;
     }
   }
-  if (same(stage.chest.at,x,y) && !state.opened.includes(state.stage)) {
-    state.opened.push(state.stage);
-    state.items[stage.chest.item] += 1;
-    state.coins += stage.chest.coins;
-    fieldMessage('宝箱から' + shop[stage.chest.item].name + 'と ' + stage.chest.coins + ' G を手に入れた。');
+  const key=floorKey(state.stage,state.floor);
+  if (same(layout.chest.at,x,y) && !state.opened.includes(key)) {
+    state.opened.push(key);
+    state.items[layout.chest.item]+=1;
+    state.coins+=layout.chest.coins;
+    fieldMessage('宝箱から'+shop[layout.chest.item].name+'と '+layout.chest.coins+' G を手に入れた。');
     renderField();
   }
-  if (same(stage.camp,x,y)) fieldMessage('野営地に着きました。「野営地」から休息や買い物ができます。');
+  if (same(layout.camp,x,y)) fieldMessage('野営地に着きました。「野営地」から休息や買い物ができます。');
   save();
   return true;
 }
 
 async function walkTo(x, y) {
   if (walking || active || dialog.open) return;
-  const route = shortestPath(state.stage, state.x, state.y, x,y);
+  const route = shortestPath(state,state.x,state.y,x,y);
   walking = true;
   try {
     for (const [cx,cy] of route) {
@@ -295,7 +344,8 @@ async function round() {
 }
 
 function conclude() {
-  encounterSummary = finishBattle(state, active);
+  encounterSummary = finishBattle(state,active);
+  if (encounterSummary.outcome === 'win') removeSymbol(population(),engagedSymbol,performance.now());
   save();
   $('retreat').disabled = true;
   if (encounterSummary.outcome === 'loss') {
@@ -315,6 +365,7 @@ function conclude() {
 function exitBattle(message) {
   const outcome = encounterSummary?.outcome;
   active = null;
+  engagedSymbol = null;
   encounterSummary = null;
   resolving = false;
   $('combat').hidden = true;
@@ -356,12 +407,21 @@ $('retreat').addEventListener('click', () => {
   for (const { type, hp, mp } of active.allies) Object.assign(state.members[type], { hp, mp });
   state.items = { ...active.items };
   [state.x,state.y] = beforeBattle;
+  engagedSymbol.calmUntil = performance.now()+4700;
   exitBattle('一行は敵から距離を取った。');
 });
-$('map').addEventListener('click', event => {
-  const { left, top, width, height } = $('map').getBoundingClientRect();
-  walkTo(Math.floor((event.clientX-left) / width * $('map').width / tile),
-    Math.floor((event.clientY-top) / height * $('map').height / tile));
+$('map').addEventListener('click',event=>{
+  const canvas=$('map');
+  const {left,top,width,height}=canvas.getBoundingClientRect();
+  walkTo(...tileAt(canvas,state,(event.clientX-left)/width,(event.clientY-top)/height));
+});
+$('overview').addEventListener('click',()=>{
+  const full=$('overview').getAttribute('aria-pressed')!=='true';
+  $('overview').setAttribute('aria-pressed',String(full));
+  $('overview').textContent=full?'近くを見る':'全体地図';
+  $('map').width=(full?columns:viewColumns)*tile;
+  $('map').height=(full?rows:viewRows)*tile;
+  paintField(performance.now());
 });
 const direction = { ArrowLeft:[-1,0], a:[-1,0], ArrowRight:[1,0], d:[1,0],
   ArrowUp:[0,-1], w:[0,-1], ArrowDown:[0,1], s:[0,1] };
@@ -380,7 +440,7 @@ $('save').addEventListener('click', () => save(true));
 $('formation').addEventListener('click', showFormation);
 $('inventory').addEventListener('click', () => showInventory());
 $('camp').addEventListener('click', async () => {
-  const [x,y] = stages[state.stage].camp;
+  const [x,y] = floorAt(state).camp;
   if (!same([x,y],state.x,state.y)) await walkTo(x,y);
   if (!active && same([x,y],state.x,state.y)) showCamp();
 });

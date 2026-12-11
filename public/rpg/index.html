@@ -20,12 +20,12 @@
     </header>
     <section id="expedition" class="expedition" aria-label="フィールド">
       <div class="world panel">
-        <div class="world-heading"><h2 id="location"></h2><span id="field-position"></span></div>
-        <canvas id="map" width="648" height="408" tabindex="0" aria-label="フィールド。矢印キー、WASD、移動ボタンまたはマップをクリックして移動"></canvas>
+        <div class="world-heading"><div><h2 id="location"></h2><span id="field-position"></span></div><button id="overview" type="button" aria-pressed="false">全体地図</button></div>
+        <canvas id="map" width="504" height="312" tabindex="0" aria-label="フィールド。矢印キー、WASD、移動ボタンまたはマップをクリックして移動"></canvas>
         <div class="world-footer">
           <div>
-            <p id="field-message" class="field-message" role="status">光る印のある敵に近づくと戦闘が始まります。</p>
-            <p class="help">矢印キー / WASD ・ マップをタップ</p>
+            <p id="field-message" class="field-message" role="status">徘徊する敵に触れると戦闘が始まります。</p>
+            <p class="help">矢印キー / WASD / タップ ・ ↓ 階段 ・ ◆ ボス</p>
           </div>
           <div class="direction-pad" aria-label="移動">
             <button type="button" data-move="0,-1" aria-label="上へ">↑</button>
@@ -42,6 +42,7 @@
           <button id="formation" type="button">編成</button>
           <button id="inventory" type="button">道具</button>
           <button id="camp" type="button">野営地</button>
+          <button id="bestiary" type="button">図鑑</button>
         </div>
       </aside>
     </section>
