@@ -19,7 +19,8 @@ function terrain(stage, floor, layout) {
   function square(x1,y1,x2,y2,kind) {
     for (let y=y1; y<=y2; y++) for (let x=x1; x<=x2; x++) paint(x,y,kind);
   }
-  const pattern = stage === 'wood' ? floor * 11 : floor * 17 + 7;
+  const variation = stage==='ruin' ? 7 : [...stage].reduce((seed,letter)=>seed+letter.charCodeAt(0),0);
+  const pattern = stage==='wood' ? floor*11 : floor*17+variation;
   for (let y=1; y<rows-1; y++) {
     for (let x=1; x<columns-1; x++) {
       if (gridNoise(x,y,pattern) >= 29) paint(x,y,'grass');
@@ -100,14 +101,25 @@ export function camera(canvas, state) {
 
 export function tileAt(canvas, state, fractionX, fractionY) {
   const [x,y]=camera(canvas,state);
-  return [x+Math.floor(fractionX*canvas.width/tile),y+Math.floor(fractionY*canvas.height/tile)];
+  return [Math.floor((Math.round(x*tile)+fractionX*canvas.width)/tile),
+    Math.floor((Math.round(y*tile)+fractionY*canvas.height)/tile)];
 }
 
+const palette = (grass,leaf,road,water,flower,shape='rock') =>
+  ({grass:grass.split(' '),leaf:leaf.split(' '),road:road.split(' '),water:water.split(' '),flower,shape});
 const scenes = {
-  wood: { grass: ['#263e38','#2b443b','#274039'], leaf: ['#132b2b','#1c372e','#254b3b','#38604a'],
-    road: ['#4c5145','#515646','#575949'], detail: '#656450', water: ['#18383e','#1a3d43','#235257'], flower: '#bba56f' },
-  ruin: { grass: ['#393742','#3e3b46','#3b3844'], leaf: ['#201e2b','#292936','#393849','#4c4556'],
-    road: ['#514851','#594c53','#554b53'], detail: '#76616b', water: ['#2c263c','#342842','#443152'], flower: '#d28b74' },
+  forest: palette('#263e38 #2b443b #274039','#132b2b #1c372e #254b3b #38604a','#4c5145 #515646 #575949 #656450','#18383e #1a3d43 #235257','#bba56f','tree'),
+  ruin: palette('#393742 #3e3b46 #3b3844','#201e2b #292936 #393849 #4c4556','#514851 #594c53 #554b53 #76616b','#2c263c #342842 #443152','#d28b74','pillar'),
+  water: palette('#19353e #244450 #1e3b47','#172e38 #24505a #357380 #a8a07b','#375d63 #40656b #44676c #638786','#112c44 #13384c #24627e','#86cabb'),
+  metal: palette('#383939 #3e3e3c #3b3b37','#1c242a #393933 #635643 #a68152','#48494a #505352 #4e504b #787568','#252d35 #2d343c #3b5159','#d19a55','machine'),
+  mist: palette('#393440 #373941 #343340','#211e2d #343447 #4b4d59 #6f6f86','#4a4755 #504b5e #52505e #6a6174','#352e4c #3c3457 #555171','#b48eb5','pillar'),
+  fire: palette('#482e2b #4a302f #442c29','#261b22 #4c302f #694035 #ac5440','#513d36 #60483d #674d40 #906652','#632a27 #83302a #b75a36','#f1a251'),
+  ice: palette('#345063 #36596f #406074','#1b3549 #335970 #629ab0 #9fced1','#517584 #577c8a #5c7e8c #87a9aa','#293d5c #2e4e6e #48809b','#b8e1e4','crystal'),
+  sand: palette('#624d36 #6b5339 #5a4932','#352725 #634937 #876844 #b0915f','#82664b #886b4e #8d7154 #a78b65','#3e554d #456058 #62796b','#bd9a65','pillar'),
+  sky: palette('#344b63 #395268 #3a506a','#283747 #3c5066 #627b8b #9bafb2','#51606e #5b6774 #606b78 #87939a','#273950 #344b66 #496786','#abced3','crystal'),
+  light: palette('#474143 #4e4747 #4b4244','#343039 #645148 #947551 #ceae6b','#645451 #6b5f58 #6d5d52 #9b856b','#40365c #514572 #7a6792','#f1d99b','pillar'),
+  dream: palette('#4c3655 #503c5a #4a3654','#27243d #46384f #75597b #b98ba7','#59465d #61485f #644d67 #906880','#382c57 #4b386b #6b5891','#d9a7c9','crystal'),
+  eclipse: palette('#28283b #30304a #2d2b43','#191a2b #302a4e #50365e #805973','#41374f #493951 #483958 #6e5677','#231834 #34234b #563269','#c28caa','crystal'),
 };
 const backdrop = new Map();
 const ink = (ctx, color, x, y, w, h) => { ctx.fillStyle = color; ctx.fillRect(x,y,w,h); };
@@ -126,6 +138,31 @@ function tree(ctx, x, y, colors, n) {
   if (n % 3 === 0) ink(ctx, '#b5845b', x + 16, y + 10, 2, 2);
 }
 
+function obstacle(ctx,x,y,colors,n) {
+  if (colors.shape==='tree') return tree(ctx,x,y,colors.leaf,n);
+  const [shade,dark,mid,light]=colors.leaf;
+  ink(ctx,shade,x+2,y+18,20,5);
+  if (colors.shape==='pillar') {
+    ink(ctx,dark,x+6,y+4,13,17);
+    ink(ctx,mid,x+8,y+5,8,13);
+    ink(ctx,light,x+5,y+2+n%3,14,3);
+    ink(ctx,dark,x+5,y+18,15,3);
+    ink(ctx,shade,x+12,y+7,2,9);
+  } else if (colors.shape==='machine') {
+    ink(ctx,dark,x+3,y+5,19,15);
+    ink(ctx,mid,x+5,y+7,14,10);
+    ink(ctx,light,x+7,y+8,9,2);
+    ink(ctx,shade,x+8,y+12,8,4);
+    ink(ctx,light,x+16,y+13,3,3);
+  } else {
+    const peak=colors.shape==='crystal'?2+n%5:8+n%4;
+    ink(ctx,dark,x+4,y+13,16,7);
+    ink(ctx,mid,x+7,y+peak+4,12,17-peak);
+    ink(ctx,light,x+9,y+peak,6,10);
+    ink(ctx,mid,x+16,y+14,4,5);
+  }
+}
+
 function ground(state) {
   const { stage, floor }=state;
   const key=floorKey(stage,floor);
@@ -134,7 +171,7 @@ function ground(state) {
   image.width = columns * tile;
   image.height = rows * tile;
   const ctx = image.getContext('2d');
-  const colors = scenes[stage];
+  const colors = scenes[stages[stage].theme];
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < columns; x++) {
       const xx = x * tile;
@@ -143,7 +180,7 @@ function ground(state) {
       const kind = maps.get(key)[index(x,y)];
       ink(ctx, colors.grass[n % 3], xx, yy, tile, tile);
       if (kind === 'forest') {
-        tree(ctx, xx, yy, colors.leaf, n);
+        obstacle(ctx, xx, yy, colors, n);
       } else if (kind === 'water') {
         ink(ctx, colors.water[n % 2], xx, yy, tile, tile);
         for (let i = 0; i < 4; i++) ink(ctx, colors.water[2], xx + (n + i * 9) % 15, yy + 3 + i * 5, 3 + i, 1);
@@ -155,7 +192,7 @@ function ground(state) {
         }
       } else if (kind === 'road') {
         ink(ctx, colors.road[n % 3], xx, yy, tile, tile);
-        for (let i = 0; i < 5; i++) ink(ctx, colors.detail, xx + (n + i * 13) % 20, yy + (n + i * 7) % 22, 2 + i % 3, 1);
+        for (let i = 0; i < 5; i++) ink(ctx, colors.road[3], xx + (n + i * 13) % 20, yy + (n + i * 7) % 22, 2 + i % 3, 1);
       } else {
         for (let i = 0; i < 5; i++) {
           ink(ctx, colors.leaf[2 + i % 2], xx + (n + i * 9) % 21, yy + (n + i * 7) % 20, 2, 2);
@@ -164,6 +201,7 @@ function ground(state) {
       }
     }
   }
+  if (backdrop.size>=6) backdrop.delete(backdrop.keys().next().value);
   backdrop.set(key, image);
   return image;
 }
@@ -196,13 +234,12 @@ function sceneObjects(ctx, state, time, imageFor, symbols) {
 
   for (const exit of exits) {
     const [x,y]=exit.at.map(n=>n*tile);
-    const unlocked=!exit.needs || state.cleared.includes(exit.needs);
     ink(ctx,'#30283b',x+1,y+7,22,14);
     ink(ctx,'#9f8077',x+2,y+5,4,14);
     ink(ctx,'#9f8077',x+18,y+5,4,14);
     ink(ctx,'#b69583',x+5,y+2,14,4);
-    ink(ctx,unlocked?'#68ada3':'#514455',x+8,y+8,8,11);
-    mark(ctx,exit.at,exit.stage?'↗':exit.floor>state.floor?'↓':'↑',unlocked?'#a6f6d1':'#edd1a5');
+    ink(ctx,'#68ada3',x+8,y+8,8,11);
+    mark(ctx,exit.at,exit.floor>state.floor?'↓':'↑','#a6f6d1');
   }
 
   for (const enemy of symbols) {

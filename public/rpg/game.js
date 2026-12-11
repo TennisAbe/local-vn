@@ -1,10 +1,10 @@
 import { createAudio } from './audio.js';
 import { moves, shop, units } from './data.js';
 import { monsterFamilies } from './bestiary.js';
-import { columns, rows, floorAt, floorKey, stages } from './dungeons.js';
+import { columns, rows, finalBossId, floorAt, floorKey, stageAvailable, stageCleared, stageOrder, stages } from './dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, removeSymbol } from './encounters.js';
 import {
-  actionTargets, actions, editParty, finishBattle, learned, living, nextLevel, partyLimit, recruit,
+  actionTargets, actions, editParty, enterDungeon, finishBattle, learned, living, nextLevel, partyLimit, recruit,
   rest, restore, result, saveKey, startBattle, stats, takeAction, turnQueue,
 } from './rules.js';
 import { drawWorld, shortestPath, tile, tileAt, viewColumns, viewRows, walkable } from './world.js';
@@ -65,19 +65,29 @@ function population() {
   return floors.get(key);
 }
 
-function paintField(time) {
+function fieldPosition(time) {
   const { x,y } = state;
   const progress = travel ? Math.min(Math.max(0,(time-travel.started)/stepDuration),1) : 0;
-  drawWorld($('map'),state,time,imageFor,population().symbols,fieldSprite,{
+  return {
     x: x + (travel?.dx ?? 0) * progress,
     y: y + (travel?.dy ?? 0) * progress,
+    progress,
+  };
+}
+
+function paintField(time) {
+  const {x,y,progress}=fieldPosition(time);
+  drawWorld($('map'),state,time,imageFor,population().symbols,fieldSprite,{
+    x,y,
     facing,
-    frame: progress >= .18 && progress < .86 ? stride : 0,
+    frame: travel && (progress < .32 || progress >= .67) ? stride : 0,
   });
 }
 
 let engagedSymbol;
-let walking = false;
+let walking;
+let path = [];
+const heldDirections = new Map();
 let facing = 'right';
 let stride = 2;
 let travel;
@@ -101,7 +111,9 @@ function save(explicit = false) {
 }
 
 function fieldMessage(text) {
-  $('field-message').textContent = text;
+  const message = $(state.inPalace ? 'palace-message' : 'field-message');
+  message.textContent = text;
+  message.hidden = !text;
 }
 
 function meter(value, max, kind = 'hp') {
@@ -116,11 +128,40 @@ function sprite(id, side = 'allies') {
   return `<span class="sprite ally" aria-hidden="true" style="--idle:url(${asset(base + '-idle')});--attack:url(${asset(base + '-attack')});--hit:url(${asset(base + '-hit')})"></span>`;
 }
 
+function renderPalace() {
+  const completed=stageOrder.filter(id=>stageCleared(state,id)).length;
+  $('expedition-progress').textContent='踏破 '+completed+' / '+stageOrder.length;
+  $('stage-list').innerHTML=stageOrder.map((id,i)=>{
+    const stage=stages[id];
+    const cleared=stageCleared(state,id);
+    const available=stageAvailable(state,id);
+    const status=cleared ? '踏破済み' : available ? '' : stages[stageOrder[i-1]].name+'を踏破すると解放';
+    const resume=state.stage===id && !cleared && (state.floor>1 || !same(stage.floors[0].camp,state.x,state.y));
+    const label=resume ? '探索を再開' : '出発';
+    return `<article class="stage-card ${available ? (cleared ? '' : 'is-next') : 'is-locked'}">
+      <h3 id="dungeon-${id}">${stage.name}</h3><p>${stage.description}</p>
+      <img src="${asset(units[stage.floors[0].monsters[0]].sprite)}" alt="" loading="lazy">
+      <div class="stage-action"><span>推奨 Lv.${stage.level} ・ ${stage.floors.length}階層</span>
+        ${status ? `<span>${status}</span>` : ''}
+        ${available ? `<button type="button" data-dungeon="${id}" aria-labelledby="dungeon-${id} departure-${id}" id="departure-${id}">${label}</button>` : ''}</div>
+    </article>`;
+  }).join('');
+}
+
 function renderField() {
-  audio.track(state.stage === 'ruin' ? 'ruins' : 'forest');
-  $('location').textContent = stages[state.stage].name + ' ' + state.floor + 'F';
-  $('field-position').textContent = floorAt(state).name + (state.cleared.includes('eclipse') ? ' ・ 遠征完了' : '');
-  $('objective').textContent = state.cleared.includes('eclipse') ? '星蝕の番人を倒し、遠征を終えた。' : floorAt(state).landmark;
+  const stage=stages[state.stage];
+  $('palace').hidden=!state.inPalace;
+  $('dungeon-field').hidden=state.inPalace;
+  $('camp').textContent=state.inPalace ? '休憩・補給' : '野営地';
+  audio.track(state.inPalace || stage.theme==='forest' || stage.theme==='sky' ? 'forest' : 'ruins');
+  if (state.inPalace) {
+    renderPalace();
+    $('objective').textContent=stageOrder.every(id=>stageCleared(state,id)) ? 'すべてのダンジョンを踏破した。' : 'ダンジョンの最深部にいるボスを倒すと、次の遠征先が開きます。';
+  } else {
+    $('location').textContent=stage.name+' '+state.floor+'F';
+    $('field-position').textContent=floorAt(state).name+' ・ 推奨 Lv.'+stage.level+(stageCleared(state,state.stage)?' ・ 踏破済み':'');
+    $('objective').textContent=stageCleared(state,state.stage) ? '踏破済み。探索を続けるか、オルタパレスへ戻れます。' : floorAt(state).landmark;
+  }
   $('coins').textContent = state.coins + ' G';
   $('party-count').textContent = state.party.length + ' / ' + partyLimit;
   $('party').innerHTML = state.party.map(id => {
@@ -135,17 +176,17 @@ function renderField() {
       </div>
     </article>`;
   }).join('');
-  paintField(performance.now());
+  if (!state.inPalace && !walking) paintField(performance.now());
 }
 
 function animate(time) {
-  if (!active && !document.hidden) paintField(time);
+  if (!state.inPalace && !active && !document.hidden) paintField(time);
   if (travel) requestAnimationFrame(animate);
   else setTimeout(() => requestAnimationFrame(animate), 38);
 }
 requestAnimationFrame(animate);
 setInterval(() => {
-  if (active || menuOpen() || document.hidden) return;
+  if (state.inPalace || active || menuOpen() || document.hidden) return;
   const time=performance.now();
   const enemy=advancePopulation(population(),state,time);
   if (enemy) startContact(enemy,[state.x,state.y]);
@@ -184,7 +225,7 @@ function showInventory(item) {
 }
 
 function showCamp() {
-  open('野営地', `<p class="dialog-note">全員のHPとMPを回復できます。所持金 ${state.coins} G</p>
+  open(state.inPalace ? 'オルタパレスの休憩所' : '野営地', `<p class="dialog-note">全員のHPとMPを回復できます。所持金 ${state.coins} G</p>
     <div class="dialog-buttons"><button class="primary" type="button" data-rest>休む（無料）</button></div>
     ${Object.entries(shop).map(([id, entry]) => `<div class="dialog-line"><div><b>${entry.name}</b> <small>所持 ${state.items[id]}</small></div>
       <button type="button" data-buy="${id}" ${state.coins >= entry.price ? '' : 'disabled'}>${entry.price} G で買う</button></div>`).join('')}`);
@@ -211,24 +252,40 @@ $('dialog-content').addEventListener('change',event=>{
 
 function same([x,y], ax, ay) { return x === ax && y === ay; }
 
-function startContact(symbol,previous) {
+function stopWalking() {
   travel = undefined;
+  path = [];
+  nextDirection = undefined;
+  heldDirections.clear();
+}
+
+function returnToPalace(message='',next) {
+  stopWalking();
+  state.inPalace=true;
+  renderField();
+  fieldMessage(message);
+  save();
+  ($(next ? 'departure-'+next : 'palace-title') ?? $('palace-title')).focus();
+}
+
+function startContact(symbol,previous) {
+  stopWalking();
   beforeBattle=previous;
   engagedSymbol=symbol;
   begin(describeEncounter(symbol,state));
 }
 
-async function step(x,y) {
-  if (active || menuOpen()) return false;
+async function step(x,y,started) {
+  if (state.inPalace || active || menuOpen()) return false;
   const previous=[state.x,state.y];
   const dx=x-state.x;
   const dy=y-state.y;
   facing=dx<0 ? 'left' : dx>0 ? 'right' : dy<0 ? 'up' : 'down';
   if (!walkable(state,x,y)) return false;
-  const motion={dx,dy,started:performance.now()};
+  const motion={dx,dy,started};
   travel=motion;
   stride=3-stride;
-  await wait(stepDuration);
+  await wait(Math.max(0,started+stepDuration-performance.now()));
   if (travel!==motion) return false;
   travel=undefined;
   if (menuOpen()) return false;
@@ -241,18 +298,14 @@ async function step(x,y) {
   }
   const exit=layout.exits.find(candidate=>same(candidate.at,x,y));
   if (exit) {
-    if (exit.needs && !state.cleared.includes(exit.needs)) {
-      fieldMessage('森の門番を倒すと、この門を通れます。');
-    } else {
-      state.stage=exit.stage ?? state.stage;
-      state.floor=exit.floor;
-      [state.x,state.y]=exit.arrival;
-      void audio.play('steps');
-      fieldMessage(stages[state.stage].name+' '+state.floor+'F「'+floorAt(state).name+'」に着きました。');
-      renderField();
-      save();
-      return false;
-    }
+    stopWalking();
+    state.floor=exit.floor;
+    [state.x,state.y]=exit.arrival;
+    void audio.play('steps');
+    fieldMessage(stages[state.stage].name+' '+state.floor+'F「'+floorAt(state).name+'」に着きました。');
+    renderField();
+    save();
+    return false;
   }
   const key=floorKey(state.stage,state.floor);
   if (same(layout.chest.at,x,y) && !state.opened.includes(key)) {
@@ -268,30 +321,42 @@ async function step(x,y) {
   return true;
 }
 
-async function moveBy(dx,dy) {
-  if (walking || active || menuOpen()) return;
-  if (travel) {
-    nextDirection=[dx,dy];
-    return;
-  }
-  let direction=[dx,dy];
-  while (direction) {
-    nextDirection=undefined;
-    if (!await step(state.x+direction[0],state.y+direction[1])) break;
-    direction=nextDirection;
-  }
+function nextTile() {
+  const direction=nextDirection ?? [...heldDirections.values()].at(-1);
   nextDirection=undefined;
+  return direction ? [state.x+direction[0],state.y+direction[1]] : path.shift();
 }
 
-async function walkTo(x, y) {
-  if (travel || walking || active || menuOpen()) return;
-  const route = shortestPath(state,state.x,state.y,x,y);
-  walking = true;
-  try {
-    for (const [cx,cy] of route) {
-      if (!await step(cx,cy)) break;
-    }
-  } finally { walking = false; }
+async function walk() {
+  let started=performance.now();
+  for (let target=nextTile(); target; target=nextTile()) {
+    if (!await step(...target,started)) break;
+    started=Math.max(started+stepDuration,performance.now()-16);
+  }
+}
+
+function startWalking() {
+  if (!walking) walking=walk().finally(()=>{
+    walking=undefined;
+    path=[];
+    nextDirection=undefined;
+  });
+  return walking;
+}
+
+function moveBy(dx,dy) {
+  if (state.inPalace || active || menuOpen()) return;
+  path=[];
+  nextDirection=[dx,dy];
+  void startWalking();
+}
+
+function walkTo(x,y) {
+  if (state.inPalace || active || menuOpen()) return;
+  heldDirections.clear();
+  nextDirection=undefined;
+  path=shortestPath(state,state.x+(travel?.dx ?? 0),state.y+(travel?.dy ?? 0),x,y);
+  return startWalking();
 }
 
 function begin(encounter) {
@@ -439,17 +504,21 @@ function conclude() {
     return;
   }
   const { xp, coins, growth, unlocks, offer } = encounterSummary;
-  const title = active.encounter.id === 'eclipse' ? '遠征完了' : '勝利';
+  const cleared=active.encounter.id===finalBossId(state.stage);
+  const next=stages[stageOrder[stageOrder.indexOf(state.stage)+1]];
+  const title=cleared ? 'ダンジョン踏破' : '勝利';
+  const progress=cleared ? `<p>${next ? '新しい遠征先「'+next.name+'」が解放されました。' : '全'+stageOrder.length+'ステージの遠征を終えました。'}</p>` : '';
   const unlocked = unlocks.length ? `<p>${unlocks.map(id => units[id].name).join('、')}が控えに加わった。</p>` : '';
   const offerButton = offer ? `<button type="button" data-recruit="${offer}">${units[offer].name}を仲間に迎える</button>` : '';
   open(title, `<p>経験値 +${xp} ・ ${coins} G 獲得</p>
     ${growth.map(({ id, level, skills }) => `<div class="growth">${units[id].name}が Lv.${level} になった。
       ${skills.length ? `<p>新しい技「${skills.map(skill => moves[skill].name).join('」「')}」を習得。</p>` : ''}</div>`).join('')}
-    ${unlocked}<div class="dialog-buttons">${offerButton}<button class="primary" type="button" data-continue>探索に戻る</button></div>`);
+    ${unlocked}${progress}<div class="dialog-buttons">${offerButton}<button class="primary" type="button" data-continue>${cleared ? 'オルタパレスへ戻る' : '探索に戻る'}</button></div>`);
 }
 
 function exitBattle(message) {
   const outcome = encounterSummary?.outcome;
+  const cleared=outcome==='win' && active.encounter.id===finalBossId(state.stage);
   active = null;
   engagedSymbol = null;
   encounterSummary = null;
@@ -457,6 +526,10 @@ function exitBattle(message) {
   $('combat').hidden = true;
   $('expedition').hidden = false;
   $('save').disabled = false;
+  if (cleared) {
+    returnToPalace(stages[state.stage].name+'を踏破しました。',stageOrder[stageOrder.indexOf(state.stage)+1]);
+    return;
+  }
   fieldMessage(message ?? (outcome === 'win' ? '一行は探索を再開した。' : '野営地で体勢を立て直しました。'));
   renderField();
   save();
@@ -499,7 +572,7 @@ $('retreat').addEventListener('click', () => {
 $('map').addEventListener('click',event=>{
   const canvas=$('map');
   const {left,top,width,height}=canvas.getBoundingClientRect();
-  walkTo(...tileAt(canvas,state,(event.clientX-left)/width,(event.clientY-top)/height));
+  walkTo(...tileAt(canvas,fieldPosition(performance.now()),(event.clientX-left)/width,(event.clientY-top)/height));
 });
 $('overview').addEventListener('click',()=>{
   const full=$('overview').getAttribute('aria-pressed')!=='true';
@@ -509,14 +582,19 @@ $('overview').addEventListener('click',()=>{
   $('map').height=(full?rows:viewRows)*tile;
   paintField(performance.now());
 });
-const direction = { ArrowLeft:[-1,0], a:[-1,0], ArrowRight:[1,0], d:[1,0],
-  ArrowUp:[0,-1], w:[0,-1], ArrowDown:[0,1], s:[0,1] };
+const direction = { arrowleft:[-1,0], a:[-1,0], arrowright:[1,0], d:[1,0],
+  arrowup:[0,-1], w:[0,-1], arrowdown:[0,1], s:[0,1] };
 document.addEventListener('keydown', event => {
-  const movement = direction[event.key];
-  if (!movement || event.ctrlKey || event.metaKey || active || menuOpen() || walking) return;
+  const key=event.key.toLowerCase();
+  const movement = direction[key];
+  if (!movement || event.ctrlKey || event.metaKey || state.inPalace || active || menuOpen()) return;
   event.preventDefault();
+  if (event.repeat) return;
+  heldDirections.set(key,movement);
   void moveBy(...movement);
 });
+document.addEventListener('keyup', event=>heldDirections.delete(event.key.toLowerCase()));
+window.addEventListener('blur',()=>heldDirections.clear());
 document.querySelectorAll('[data-move]').forEach(button => button.addEventListener('click', () => {
   const [dx,dy] = button.dataset.move.split(',').map(Number);
   void moveBy(dx,dy);
@@ -525,9 +603,19 @@ $('save').addEventListener('click', () => save(true));
 $('formation').addEventListener('click', showFormation);
 $('inventory').addEventListener('click', () => showInventory());
 $('camp').addEventListener('click', async () => {
+  if (state.inPalace) return showCamp();
   const [x,y] = floorAt(state).camp;
   if (!same([x,y],state.x,state.y)) await walkTo(x,y);
-  if (!active && same([x,y],state.x,state.y)) showCamp();
+  if (!state.inPalace && !active && same([x,y],state.x,state.y)) showCamp();
+});
+$('to-palace').addEventListener('click',()=>returnToPalace());
+$('stage-list').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-dungeon]');
+  if (!button || !enterDungeon(state,button.dataset.dungeon)) return;
+  renderField();
+  fieldMessage('徘徊する敵に触れると戦闘が始まります。');
+  save();
+  $('map').focus();
 });
 $('dialog-close').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => {
@@ -558,7 +646,7 @@ $('dialog-content').addEventListener('click', event => {
     fieldMessage(units[data.member].name + 'に' + shop[data.use].name + 'を使った。');
   }
   if (data.rest !== undefined) {
-    rest(state); void audio.play('heal'); save(); renderField(); dialog.close(); fieldMessage('一行は野営地で休み、HPとMPが全回復した。');
+    rest(state); void audio.play('heal'); save(); renderField(); dialog.close(); fieldMessage('一行は休息し、HPとMPが全回復した。');
   }
   if (data.buy && state.coins >= shop[data.buy].price) {
     state.coins -= shop[data.buy].price;

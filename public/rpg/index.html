@@ -15,12 +15,24 @@
   </header>
   <main>
     <header class="heading">
-      <div><h1>星影の遠征</h1><p id="objective">星影の森を抜け、遺跡への道を開く。</p></div>
+      <div><h1>星影の遠征</h1><p id="objective"></p></div>
       <div class="wallet"><span id="coins"></span><div class="header-buttons"><button id="audio-settings" type="button" aria-haspopup="dialog">音量</button><button id="save" type="button">冒険を保存</button></div></div>
     </header>
-    <section id="expedition" class="expedition" aria-label="フィールド">
-      <div class="world panel">
-        <div class="world-heading"><div><h2 id="location"></h2><span id="field-position"></span></div><button id="overview" type="button" aria-pressed="false">全体地図</button></div>
+    <section id="expedition" class="expedition" aria-label="遠征">
+      <div id="palace" class="palace panel" aria-labelledby="palace-title" hidden>
+        <header class="palace-heading">
+          <h2 id="palace-title" tabindex="-1">オルタパレス</h2>
+          <p>遠征先を選ぶ</p>
+          <p id="expedition-progress"></p>
+          <p id="palace-message" role="status" hidden></p>
+        </header>
+        <div id="stage-list" class="stage-list"></div>
+      </div>
+      <div id="dungeon-field" class="world panel" hidden>
+        <div class="world-heading">
+          <div><h2 id="location"></h2><span id="field-position"></span></div>
+          <div class="field-actions"><button id="overview" type="button" aria-pressed="false">全体地図</button><button id="to-palace" type="button">オルタパレスへ</button></div>
+        </div>
         <canvas id="map" width="504" height="312" tabindex="0" aria-label="フィールド。矢印キー、WASD、移動ボタンまたはマップをクリックして移動"></canvas>
         <div class="world-footer">
           <div>

@@ -31,6 +31,21 @@ h2{font-size:23px;line-height:1.3}
 .world-heading span,.section-heading span{font-size:12px;color:var(--muted);white-space:nowrap}
 .world-heading button{min-height:34px;padding:5px 9px;font-size:12px}
 .world-heading button[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
+.field-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:5px}
+.palace-heading{padding:clamp(18px,4vw,34px);background:linear-gradient(90deg,#141522ef,#15162375),url('/backgrounds/council.webp') center 46%/cover}
+.palace-heading h2{font-size:clamp(26px,4.5vw,43px);color:var(--gold)}
+.palace-heading p:first-of-type{margin-top:5px}
+#expedition-progress{margin-top:7px;color:#e2cdb1;font-size:13px}
+.stage-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:13px}
+.stage-card{display:grid;grid-template-columns:minmax(0,1fr) 45px;grid-template-areas:"intro monster" "details monster" "footer footer";gap:3px 8px;padding:11px;border-radius:8px;border:1px solid #554759;background:#242133}
+.stage-card h3{grid-area:intro;font-size:16px;line-height:1.4}
+.stage-card p{grid-area:details;color:var(--muted);font-size:12px;line-height:1.45}
+.stage-card img{grid-area:monster;align-self:center;width:45px;height:45px;object-fit:contain}
+.stage-card.is-locked img{opacity:.52;filter:saturate(.55)}
+.stage-card.is-next{border-color:#a68762}
+.stage-action{grid-area:footer;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 7px;color:var(--gold);font-size:12px;margin-top:4px}
+.stage-action button{min-height:32px;padding:4px 9px;font-size:12px}
+@media(max-width:620px){.stage-list{grid-template-columns:1fr}.field-actions button{flex:none}}
 #map{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:pointer;background:#263c3b;touch-action:manipulation}
 .world-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;min-height:68px;border-top:1px solid #e6bb7826}
 .field-message{color:var(--ink);line-height:1.4}

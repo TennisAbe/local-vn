@@ -3,13 +3,11 @@ import { units } from './data.js';
 import { directions, reachableCells, walkable } from './world.js';
 
 export const respawnDelay = 9_000;
-const wild = Object.entries(units).filter(([, unit]) => Number.isInteger(unit.rank));
 const distance = (x,y,a,b) => Math.abs(x-a) + Math.abs(y-b);
 const choose = (items,rng) => items[Math.floor(rng()*items.length)];
 
 export function poolFor(floor) {
-  const [low,high]=floor.ranks;
-  return [...(floor.natives ?? []), ...wild.filter(([,unit])=>unit.rank>=low && unit.rank<=high).map(([id])=>id)];
+  return floor.monsters;
 }
 
 function protectedCells(floor) {

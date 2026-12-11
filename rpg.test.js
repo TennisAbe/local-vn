@@ -3,9 +3,9 @@ import test from 'node:test';
 import { moves, officers, units } from './public/rpg/data.js';
 import { monsterFamilies, wildUnits } from './public/rpg/bestiary.js';
 import { audioSettings } from './public/rpg/audio.js';
-import { floorAt, stages } from './public/rpg/dungeons.js';
+import { floorAt, stageAvailable, stageCleared, stageOrder, stages } from './public/rpg/dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, poolFor, removeSymbol, respawnDelay } from './public/rpg/encounters.js';
-import { editParty, finishBattle, learned, living, newGame, restore, startBattle, stats, takeAction, turnQueue } from './public/rpg/rules.js';
+import { editParty, enterDungeon, finishBattle, learned, living, newGame, restore, startBattle, stats, takeAction, turnQueue } from './public/rpg/rules.js';
 import { shortestPath, walkable } from './public/rpg/world.js';
 
 const fixed = () => .5;
@@ -88,7 +88,7 @@ test('素早い敵より先に防御でき、技はMPを消費し、倒れた対
   assert.equal(living(battle.enemies).some(foe => foe.key === 'foe-0'), false);
 });
 
-test('6階層の宝箱、階段、ボスに到達でき、階段の着地先も歩ける', () => {
+test('20ステージ60階層の宝箱、階段、ボスに到達でき、階段の着地先も歩ける', () => {
   let count=0;
   for (const [stage,place] of Object.entries(stages)) {
     place.floors.forEach((layout,index) => {
@@ -99,7 +99,8 @@ test('6階層の宝箱、階段、ボスに到達でき、階段の着地先も�
         assert.deepEqual(shortestPath(state,...layout.camp,x,y).at(-1),[x,y]);
       }
       for (const exit of layout.exits) {
-        const target={stage:exit.stage ?? stage,floor:exit.floor};
+        assert.equal(exit.stage,undefined);
+        const target={stage,floor:exit.floor};
         assert.equal(walkable(target,...exit.arrival),true);
         const camp=floorAt(target).camp;
         if (camp[0]!==exit.arrival[0] || camp[1]!==exit.arrival[1]) {
@@ -108,8 +109,30 @@ test('6階層の宝箱、階段、ボスに到達でき、階段の着地先も�
       }
     });
   }
-  assert.equal(count,6);
+  assert.equal(stageOrder.length,20);
+  assert.equal(count,60);
   assert.equal(stages.ruin.floors.at(-1).boss.id,'eclipse');
+});
+
+test('オルタパレスから踏破済みの行き先を選べ、各ボスが次の遠征先を解放する', () => {
+  const state=newGame();
+  assert.equal(state.inPalace,true);
+  for (const [i,id] of stageOrder.entries()) {
+    const next=stageOrder[i+1];
+    if (next) assert.equal(enterDungeon(state,next),false);
+    assert.equal(enterDungeon(state,id),true);
+    assert.equal(state.stage,id);
+    assert.equal(state.floor,1);
+    const boss=stages[id].floors.at(-1).boss;
+    const battle=startBattle(state,boss);
+    for (const enemy of battle.enemies) enemy.hp=0;
+    assert.equal(finishBattle(state,battle).outcome,'win');
+    assert(stageCleared(state,id));
+    state.inPalace=true;
+    if (next) assert(stageAvailable(state,next));
+  }
+  assert.deepEqual(restore(JSON.stringify(state)),state);
+  assert.equal(enterDungeon(state,'wood'),true);
 });
 
 test('図鑑の15系統150種が出現候補に入り、接触ごとに編成が変わる', () => {
@@ -123,13 +146,21 @@ test('図鑑の15系統150種が出現候補に入り、接触ごとに編成が
   const coverage=new Set(Object.values(stages).flatMap(entry=>entry.floors.flatMap(poolFor)));
   assert(members.every(id=>coverage.has(id)));
   const state=newGame();
-  const symbol={id:'wild-1',icon:'drake01'};
+  const pool=poolFor(floorAt(state));
+  const symbol={id:'wild-1',icon:pool[0]};
   const small=describeEncounter(symbol,state,()=>0);
   const large=describeEncounter(symbol,state,()=>.98);
   assert.equal(small.foes.length,1);
   assert.equal(large.foes.length,3);
   assert.equal(large.foes[0],symbol.icon);
-  assert(large.foes.every(id=>Object.hasOwn(units,id)));
+  assert(large.foes.every(id=>pool.includes(id)));
+  assert(!pool.includes('drake01'));
+  assert(stages.foundry.floors.every(floor=>poolFor(floor).every(id=>id.startsWith('relic'))));
+  for (const stage of Object.values(stages)) for (const floor of stage.floors) {
+    assert(poolFor(floor).length>0);
+    assert(poolFor(floor).every(id=>units[id]?.wild));
+    assert(floor.boss?.foes.every(id=>units[id]?.wild) ?? true);
+  }
 });
 
 test('徘徊する敵が接触して、倒して9秒経つと別の個体が補充される', () => {
@@ -163,12 +194,15 @@ test('旧セーブの進行を引き継ぎ、旧版のボス撃破と宝箱を�
   game.opened=['wood'];
   game.members.homura.level=4;
   const restored=restore(JSON.stringify(game));
-  assert.equal(restored.version,2);
+  assert.equal(restored.version,3);
+  assert.equal(restored.inPalace,true);
   assert.equal(restored.stage,'ruin');
   assert.equal(restored.floor,1);
   assert.equal(restored.members.homura.level,4);
   assert.deepEqual(restored.cleared,['tracks','moss']);
   assert.deepEqual(restored.opened,['wood:1']);
+  assert.equal(enterDungeon(restored,'ruin'),true);
+  assert.equal(restored.floor,1);
 });
 
 test('不正なセーブデータから新しい冒険を始められる', () => {

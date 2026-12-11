@@ -1,9 +1,9 @@
 import { moves, officers, units } from './data.js';
-import { columns, rows, floorAt, stages } from './dungeons.js';
+import { columns, rows, floorAt, stageAvailable, stageCleared, stages } from './dungeons.js';
 
 export const partyLimit = 4;
 export const saveKey = 'noctalith:rpg:v1';
-const levelLimit = 10;
+const levelLimit = 40;
 
 export function stats(id, level) {
   const { hp, mp, atk, def, speed } = units[id];
@@ -26,7 +26,7 @@ export function recruit(state, id, level = 1) {
 }
 
 export function newGame() {
-  const state = { version: 2, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items: { herb: 3, ether: 1 },
+  const state = { version: 3, inPalace: true, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items: { herb: 3, ether: 1 },
     members: {}, party: ['mikado', 'homura', 'shuka', 'sui'], cleared: [], opened: [], wins: 0 };
   for (const id of [...state.party, 'fuu', ...officers]) recruit(state, id);
   return state;
@@ -41,7 +41,13 @@ export function restore(json) {
       [state.x,state.y] = floorAt(state).camp;
       if (Array.isArray(state.opened)) state.opened = state.opened.map(id => id + ':1');
     }
-    if (state?.version !== 2 || !Object.hasOwn(stages, state.stage)
+    if (state?.version === 2) {
+      state.version = 3;
+      state.inPalace = true;
+      if (Array.isArray(state.cleared) && (state.stage === 'ruin' || state.cleared.includes('eclipse'))
+          && !state.cleared.includes('moss')) state.cleared.push('moss');
+    }
+    if (state?.version !== 3 || typeof state.inPalace !== 'boolean' || !Object.hasOwn(stages, state.stage)
         || !Number.isInteger(state.floor) || state.floor < 1 || state.floor > stages[state.stage].floors.length
         || !Number.isInteger(state.x) || state.x < 1 || state.x >= columns-1
         || !Number.isInteger(state.y) || state.y < 1 || state.y >= rows-1
@@ -65,6 +71,17 @@ export function restore(json) {
   } catch {
     return newGame();
   }
+}
+
+export function enterDungeon(state,id) {
+  if (!state.inPalace || !stageAvailable(state,id)) return false;
+  if (state.stage!==id || stageCleared(state,id)) {
+    state.stage=id;
+    state.floor=1;
+    [state.x,state.y]=floorAt(state).camp;
+  }
+  state.inPalace=false;
+  return true;
 }
 
 export function editParty(state, id) {
@@ -193,8 +210,10 @@ export function finishBattle(state, battle) {
     member.mp += after.mp - before.mp;
     growth.push({ id, level: member.level, skills: learned(id, member.level).filter(skill => !known.includes(skill)) });
   }
-  const unlocks = (state.wins === 1 || encounter.id === 'tracks' ? ['rai', 'chika'] : encounter.id === 'moss' ? ['yuki', 'hikari', 'yami'] : [])
-    .filter(id => recruit(state, id, encounter.id === 'moss' ? 2 : 1));
+  const unlocks = [
+    ...(state.wins === 1 || encounter.id === 'tracks' ? ['rai', 'chika'].filter(id => recruit(state,id)) : []),
+    ...(encounter.id === 'moss' ? ['yuki', 'hikari', 'yami'].filter(id => recruit(state,id,2)) : []),
+  ];
   return { outcome, xp: encounter.xp, coins: encounter.coins, growth, unlocks,
     offer: encounter.recruit && !Object.hasOwn(state.members, encounter.recruit) ? encounter.recruit : null };
 }
