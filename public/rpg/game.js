@@ -178,9 +178,10 @@ function showCamp() {
 const elements={fire:'炎',water:'水・氷',wind:'風',earth:'土',light:'光・雷',dark:'闇'};
 function showBestiary(selection=0) {
   const current=monsterFamilies[selection] ?? monsterFamilies[0];
+  const count=monsterFamilies.reduce((total,family)=>total+family.designs.length,0);
   open('魔物図鑑',`<label class="catalog-filter">系統 <select id="monster-family">
     ${monsterFamilies.map((family,index)=>`<option value="${index}" ${family===current?'selected':''}>${family.name}</option>`).join('')}
-    </select> 100種</label>
+    </select> ${count}種</label>
     <div class="catalog-list">${current.designs.map(({key,name})=>`<article class="catalog-entry">
       <img src="${asset(key)}" alt="" loading="lazy"><b>${name}</b><p><small>弱点 ${elements[units[key].weak]}</small></p>
     </article>`).join('')}</div>`);

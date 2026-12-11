@@ -120,21 +120,81 @@ const catalogs = [
     '鏡綱の羽蛇|origami-shaped silver-violet serpent with six rose bronze rings and short dark feather wings',
     '夜盲の星喰い|huge otherworldly violet void beast, broad angular jaws, golden orbit-spots and long clawed forelimbs',
   ]],
+  ['relic', '遺工機兵', 'earth', 'bolt', 'tremor', [25,8,10,7,7], [
+    '鍵麦の番兵|a knee-high brass key-legged mill automaton, olive paint on rectangular flour hoppers, tiny teal slit|water|tremor|bolt',
+    '陶釜の走脚|a squat cream ceramic and copper kettle vehicle on four articulated tripod stilts, verdigris spout|earth|tide|dust',
+    '糸巻の拾機|an oxidized copper thread-spool hopper with parallel wooden comb arms and a single amber glass lens|fire|gust|tremor',
+    '銀秤の検量兵|a heavy antique silver-scale walking figure, asymmetric leaf pans as gauntlets, mint level gauge|earth|tremor|dawn',
+    '錺鐘の修繕機|a tarnished green workshop bell crab with flat black piston claws and mustard canvas straps|light|dust|bolt',
+    '暦箱の観測機|a walnut clockwork observatory box striding on bird-like legs, a pale gold lens and rust-red shutters|wind|bolt|shine',
+    '銅縫の巡回機|an old riveted russet copper centipede made of curved sewing machine spindles, magnetic hooked front legs|water|tremor|bolt',
+    '風炉の工衛|a fat tungsten forge guardian with six stubby square feet, ash ceramic shoulders, ember hatch and blunt tongs|water|ember|flare',
+    '黒蓋の移動工房|an ornate ebony shoebox assembler with carved gilt ridges, a folded crane arm and iron wheel feet|light|dust|comet',
+    '王璽の大巻機|a formidable rectangular purple-bronze vault walker with brass scrollwork, a giant red wax stamp arm and a slate shield|earth|bolt|comet',
+  ]],
+  ['sigil', '岩紋獣', 'fire', 'dust', 'tremor', [27,9,10,7,7], [
+    '小輪の祠亀|a round near-ground pale granite turtle with a miniature terraced stone shrine for a shell, mint square spiral relief|water|dust|tremor',
+    '礫輪の印梟|a squat dusty sandstone owl made of flat layered slabs, crude circular reliefs as wings and turquoise marble eyes|wind|gust|dawn',
+    '深鉢の石鋏|low jade stone crab with a shallow water basin carried inside its torso and golden chiseled pins|light|tide|surge',
+    '砂衣の刻麒|tall caramel sandstone giraffe-deer golem with long narrow chiseled neck and navy triangular shard hooves|water|dust|comet',
+    '峰印の碑羊|a charcoal boulder ram with geometric circular standing-stone horns, rough reliefs shaded warm pink|earth|tremor|dawn',
+    '刻流水の礫鰻|a long winding dark gray slate river eel made from flat glyph tiles, broad periwinkle moon-banded flippers and glass eyes|light|tide|frost',
+    '暁柱の岩舌|a brick-red megalith lizard with a complex blue bas-relief frill, small blunt front claws and detachable altar slab tail|water|ember|tremor',
+    '玻壇の砂羽|a broad alabaster and ultramarine cliff moth with layered mosaic shell wings and short glowing green horn|earth|gust|surge',
+    '二輪紋の地角|an imposing charcoal and jade stag construct with two stacked open stone discs for antlers and ancient bronze relief torso|fire|tremor|dawn',
+    '深盤の鎮地獣|a massive violet-black stone beast with a weighty octagonal altar back and terracotta embossed flank bands, low broad paws|light|tremor|comet',
+  ]],
+  ['vanguard', '環装戦士', 'dark', 'dawn', 'shine', [23,12,11,5,11], [
+    '炉輪のアステ|a red-brown historical forge duelist with asymmetrical glazed clay armor, ivory waist sash and paired fan-bladed tonfa|water|ember|flare',
+    '汐環のレッカ|a lean azure diver swordsman with shell-shaped helmet, bronze air valves and a great fin-shaped shield|earth|tide|surge',
+    '風帆のイオリ|a lightweight teal skirmisher in wind-sail leather overalls with wide cream scarf and hooked staff|earth|gust|dawn',
+    '燐針のミュウ|a slim lilac and yellow electric acrobat with pearl porcelain knee armor and two blunt lightning conductor rods|earth|bolt|shine',
+    '砦籠のナグル|a burly earthen terracotta armored wrestler with green woven wicker shield arms and indigo helm|water|tremor|dust',
+    '薄氷のノエ|a pearl and icy turquoise warrior in layered crystal boots and dark blue sleeves, narrow short crescent icepick|fire|frost|surge',
+    '依樹のカルナ|a tall olive and white forest warder with driftwood plate bracers and curved vine bow, orange capelets|fire|gust|poison',
+    '天鏡のヒワ|an oval mirrored pale gold armored fencer with orange undercloth and frosty green star-cut visor, rounded light buckler|dark|dawn|shine',
+    '燐影のトワ|an ink purple and coral armored midnight scout with organic obsidian cowl, white ring bracelets and a forked chain blade|light|shade|wail',
+    '七環のセレド|a compact dark navy master wearing engraved blue and brass ring plates with gradated rosemary coat, six floating tiny etched bucklers|dark|dawn|comet',
+  ]],
+  ['glaze', '蒼晶竜', 'light', 'frost', 'surge', [26,10,11,6,8], [
+    '浅瀬の藍晶蜥|a squat cobalt and sea-glass four-legged salamander drake with coral eyes and glassy circular neck fins|earth|tide|frost',
+    '銀帆の霧翼|a narrow pale lavender and white fledgling dragon with a scalloped folded glider sail and copper freckled cheeks|fire|gust|frost',
+    '珊珠の氷這い|a compact sea-mint and cream eight-legged pearl drake with claw-shaped rose quartz shoulders, beaded tail|earth|frost|tremor',
+    '水映の玻璃鳥竜|a silver teal bipedal seabird dragon with opal glass feathers, hooked brindled beak and dark copper eyes|light|tide|gust',
+    '礁晶の亀甲竜|a broad dark ultramarine tortoise drake with periwinkle geode shell, gold flecks and sapphire ridges|fire|frost|tremor',
+    '絹瑠璃の浮鰭竜|a pale peach and icy cyan levitating manta-like dragon with broad fins and serpentine tail with peach-ringed spots|earth|gust|surge',
+    '月潭の環鱗竜|a long lapis-blue crystal water serpent with jade belly, amber eyes, brass banded ridges and white crescent tail|light|tide|surge',
+    '霜冠の鹿角竜|an elegant silvery blue four-legged elk-drake with long asymmetrical frost-white antlers and dark violet feathered shoulders|fire|frost|dawn',
+    '瑠曜の重晶竜|a massive slate violet drake with gold and turquoise geode armor, heavy boar tusks and a low triangular tail|water|tremor|frost',
+    '黎光の彩晶竜|a deep cyan and pale iridescent jade aurora dragon with two floating crystal fans, copper eye highlights and saturated lapis fins|earth|frost|shine',
+  ]],
+  ['hollow', '幽淵', 'light', 'shade', 'wail', [26,13,12,4,10], [
+    '燻幕の紙鬼|a narrow lean red clay paper lantern spirit with stubby mask horns, bone feelers and soot-colored bell cape|water|ember|wail',
+    '宵鉤の墓鳥|a bulky raptor-like gargoyle with red-black velvet wings, foot rings and a faceted green censer on tail|light|shade|gust',
+    '雨鳴の針鰭鬼|a crouched amethyst amphibian gargoyle with woven electric-silver horns and a blue lightning gill collar|earth|bolt|shade',
+    '香炉の硫紋獣|a wide burnt orange and charcoal turtle demon with ornate golden censer shell and sulfur-white square feet|water|ember|tremor',
+    '深井戸の螺声|a navy eerie sentient well coil with a chalky spiral mouth, parchment linen collar and violet stone feelers|light|shade|wail',
+    '迅雷の紫鐘鬼|a wiry pewter and purple four-armed repair demon carrying a huge copper bell under one arm, firefly green eyes|earth|bolt|comet',
+    '寒星の翼鴉|a huge black-purple crow spirit with discordant ivory cathedral-vault feathers and bright blue angular throat|light|shade|frost',
+    '熔皮の牙炉|a broad menacing charcoal alligator demon with orange furnace vents along the flank, bold ceramic muzzle, thick clawed arms|water|ember|flare',
+    '空裂の宵環鬼|a square-jawed violet storm demon with turquoise rings woven into long antennae, charcoal stone legs, amber runic cheek rivets|earth|bolt|wail',
+    '月底の白蝕獣|a vast midnight-plum unknown cave creature shaped as a three-limbed orchid and fossil carapace, muted gold spirals and luminous moon-white tips|light|shade|comet',
+  ]],
 ];
 
 export const monsterFamilies = catalogs.map(([key, name, , , , , designs]) => ({
   key, name, designs: designs.map((entry, i) => {
-    const [name, brief] = entry.split('|');
-    return { key: key + String(i + 1).padStart(2, '0'), name, brief, rank: i };
+    const [name, brief, weakness, firstSkill, secondSkill] = entry.split('|');
+    return { key: key + String(i + 1).padStart(2, '0'), name, brief, rank: i, weakness, firstSkill, secondSkill };
   }),
 }));
 
 export const wildUnits = Object.fromEntries(catalogs.flatMap((catalog, family) => {
   const [, , weak, first, second, [hp, mp, atk, def, speed]] = catalog;
-  return monsterFamilies[family].designs.map(({ key, name, rank }) => [key, {
-    name, sprite: key, wild: true, family: family, rank, weak,
+  return monsterFamilies[family].designs.map(({ key, name, rank, weakness, firstSkill, secondSkill }) => [key, {
+    name, sprite: key, wild: true, family, rank, weak: weakness ?? weak,
     hp: hp + rank * 2, mp: mp + Math.floor(rank / 2), atk: atk + Math.floor(rank / 2),
     def: def + Math.floor(rank / 2), speed: speed + rank % 3,
-    skills: [[2, first], [5, second]],
+    skills: [[2, firstSkill ?? first], [5, secondSkill ?? second]],
   }]);
 }));

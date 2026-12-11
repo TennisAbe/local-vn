@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { units } from './public/rpg/data.js';
-import { wildUnits } from './public/rpg/bestiary.js';
+import { moves, units } from './public/rpg/data.js';
+import { monsterFamilies, wildUnits } from './public/rpg/bestiary.js';
 import { audioSettings } from './public/rpg/audio.js';
 import { floorAt, stages } from './public/rpg/dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, poolFor, removeSymbol, respawnDelay } from './public/rpg/encounters.js';
@@ -87,10 +87,14 @@ test('6階層の宝箱、階段、ボスに到達でき、階段の着地先も�
   assert.equal(stages.ruin.floors.at(-1).boss.id,'eclipse');
 });
 
-test('新しい100種類すべてが出現候補に入り、接触ごとに編成が変わる', () => {
+test('図鑑の15系統150種が出現候補に入り、接触ごとに編成が変わる', () => {
   const members=Object.keys(wildUnits);
-  assert.equal(members.length,100);
-  assert.equal(new Set(members.map(key=>units[key].name)).size,100);
+  assert.equal(members.length,150);
+  assert.equal(new Set(members.map(key=>units[key].name)).size,150);
+  assert.equal(monsterFamilies.length,15);
+  assert(monsterFamilies.every(family => family.designs.length===10));
+  assert.deepEqual(monsterFamilies.slice(-5).map(family => family.key),['relic','sigil','vanguard','glaze','hollow']);
+  assert(members.every(id => units[id].skills.every(([, skill]) => Object.hasOwn(moves,skill))));
   const coverage=new Set(Object.values(stages).flatMap(entry=>entry.floors.flatMap(poolFor)));
   assert(members.every(id=>coverage.has(id)));
   const state=newGame();
