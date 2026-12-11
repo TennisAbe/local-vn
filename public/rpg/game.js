@@ -47,7 +47,7 @@ const images={};
 const floors=new Map();
 const fieldSprite = new Image();
 fieldSprite.src = asset(units.mikado.sprite + '-walk');
-const stepDuration = 145;
+const stepDuration = 185;
 
 function imageFor(id) {
   if (!images[id]) {
@@ -78,7 +78,7 @@ function paintField(time) {
 
 let engagedSymbol;
 let walking = false;
-let facing = 'down';
+let facing = 'right';
 let stride = 2;
 let travel;
 let nextDirection;

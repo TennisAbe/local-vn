@@ -219,8 +219,8 @@ function sceneObjects(ctx, state, time, imageFor, symbols) {
 }
 
 const walkRow = { down: 0, right: 1, left: 1, up: 2 };
-const walkWidth = 24;
-const walkHeight = 32;
+const walkCell = 112;
+const walkSize = 40;
 
 export function drawWorld(canvas, state, time, imageFor, symbols, hero, pose) {
   const ctx = canvas.getContext('2d');
@@ -230,18 +230,6 @@ export function drawWorld(canvas, state, time, imageFor, symbols, hero, pose) {
   ctx.translate(-left,-top);
   ctx.drawImage(ground(state),0,0);
   sceneObjects(ctx,state,time,imageFor,symbols);
-  const x = Math.round(pose.x * tile);
-  const y = Math.round(pose.y * tile);
-  ink(ctx, '#111824c9', x + 4, y + 19, 16, 5);
-  if (hero.complete && hero.naturalWidth) {
-    ctx.translate(x + tile / 2, y + tile);
-    if (pose.facing === 'left') ctx.scale(-1,1);
-    ctx.drawImage(hero, pose.frame * walkWidth, walkRow[pose.facing] * walkHeight, walkWidth, walkHeight,
-      -walkWidth / 2, -walkHeight, walkWidth, walkHeight);
-  } else {
-    ink(ctx, '#e0e3ed', x + 8, y + 3, 8, 7);
-    ink(ctx, '#7f89ac', x + 6, y + 10, 12, 10);
-  }
   ctx.restore();
   const border = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, canvas.height / 3,
     canvas.width / 2, canvas.height / 2, canvas.width * .57);
@@ -249,4 +237,19 @@ export function drawWorld(canvas, state, time, imageFor, symbols, hero, pose) {
   border.addColorStop(1, '#0c111cb0');
   ctx.fillStyle = border;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const x = Math.round(pose.x * tile) - left;
+  const y = Math.round(pose.y * tile) - top;
+  ink(ctx, '#111824c9', x + 4, y + 19, 16, 5);
+  if (hero.complete && hero.naturalWidth) {
+    ctx.save();
+    ctx.translate(x + tile / 2, y + tile);
+    if (pose.facing === 'left') ctx.scale(-1,1);
+    ctx.drawImage(hero, pose.frame * walkCell, walkRow[pose.facing] * walkCell, walkCell, walkCell,
+      -walkSize / 2, -walkSize + 2, walkSize, walkSize);
+    ctx.restore();
+  } else {
+    const idle = imageFor('mikado');
+    if (idle?.complete && idle.naturalWidth) ctx.drawImage(idle, 0, 0, 224, 184, x - 5, y - 12, 37, 35);
+  }
 }
