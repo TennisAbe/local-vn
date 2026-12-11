@@ -419,7 +419,7 @@ const files = new Map([
     ['/rpg/' + name + '.js', ['rpg/' + name + '.js', 'text/javascript; charset=utf-8']]),
   ...audioFiles.map(name => ['/rpg/audio/' + name,
     ['rpg/audio/' + name, name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav']]),
-  ...['arena', ...battleAssets].map(name =>
+  ...['arena', 'C000161-walk', ...battleAssets].map(name =>
     ['/rpg/assets/' + name + '.webp', ['rpg/assets/' + name + '.webp', 'image/webp']]),
   ['/character-editor.js', ['character-editor.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],

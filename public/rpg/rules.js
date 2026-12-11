@@ -1,4 +1,4 @@
-import { moves, units } from './data.js';
+import { moves, officers, units } from './data.js';
 import { columns, rows, floorAt, stages } from './dungeons.js';
 
 export const partyLimit = 4;
@@ -28,7 +28,7 @@ export function recruit(state, id, level = 1) {
 export function newGame() {
   const state = { version: 2, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items: { herb: 3, ether: 1 },
     members: {}, party: ['mikado', 'homura', 'shuka', 'sui'], cleared: [], opened: [], wins: 0 };
-  for (const id of [...state.party, 'fuu']) recruit(state, id);
+  for (const id of [...state.party, 'fuu', ...officers]) recruit(state, id);
   return state;
 }
 
@@ -60,6 +60,7 @@ export function restore(json) {
       member.hp = Math.max(0, Math.min(member.hp, max.hp));
       member.mp = Math.max(0, Math.min(member.mp, max.mp));
     }
+    for (const id of officers) recruit(state, id);
     return state;
   } catch {
     return newGame();

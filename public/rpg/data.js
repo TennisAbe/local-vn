@@ -29,6 +29,8 @@ export const moves = {
 const character = (name, sprite, hp, mp, atk, def, speed, skills, extra = {}) =>
   ({ name, sprite, hp, mp, atk, def, speed, skills, ...extra });
 
+export const officers = ['shuka', 'seira', 'param', 'lua', 'quina', 'sorbet', 'lumi', 'shino'];
+
 export const units = {
   mikado: character('ミカド', 'C000161', 41, 11, 14, 7, 10, [[2, 'dawn'], [4, 'comet']]),
   homura: character('ホムラ', 'C000129', 36, 12, 15, 6, 12, [[2, 'ember'], [4, 'flare']]),
@@ -40,6 +42,13 @@ export const units = {
   chika: character('チカ', 'C000133', 44, 10, 14, 10, 7, [[2, 'tremor'], [4, 'dust']]),
   hikari: character('ヒカリ', 'C000135', 34, 16, 10, 7, 10, [[1, 'mend'], [3, 'shine']]),
   yami: character('ヤミ', 'C000136', 35, 14, 13, 5, 14, [[2, 'shade'], [4, 'wail']]),
+  seira: character('セイラ', 'C000146', 30, 19, 9, 5, 9, [[1, 'mend'], [2, 'poison'], [4, 'surge']]),
+  param: character('パラム', 'C000147', 34, 18, 9, 6, 10, [[1, 'mend'], [2, 'gust'], [4, 'balm']]),
+  lua: character('ルア', 'C000148', 32, 14, 13, 5, 15, [[2, 'bolt'], [4, 'shine']]),
+  quina: character('クイナ', 'C000149', 36, 13, 11, 8, 8, [[1, 'dust'], [3, 'tremor']]),
+  sorbet: character('ソルベ', 'C000150', 39, 11, 14, 8, 9, [[2, 'frost'], [4, 'surge']]),
+  lumi: character('ルミ', 'C000151', 32, 15, 11, 5, 14, [[2, 'dawn'], [4, 'shine']]),
+  shino: character('シノ', 'C000152', 34, 16, 12, 6, 11, [[2, 'shade'], [4, 'wail']]),
   scarab: character('晶殻虫', 'scarab', 17, 4, 7, 3, 6, [[2, 'dust']], { weak: 'fire', wild: true }),
   fox: character('こだま狐', 'fox', 19, 6, 8, 2, 11, [[2, 'gust']], { weak: 'earth', wild: true }),
   bloom: character('棘つぼみ', 'bloom', 16, 6, 7, 3, 7, [[1, 'poison']], { weak: 'fire', wild: true }),

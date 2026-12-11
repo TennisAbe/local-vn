@@ -218,21 +218,27 @@ function sceneObjects(ctx, state, time, imageFor, symbols) {
   }
 }
 
-export function drawWorld(canvas, state, time, imageFor, symbols) {
+const walkRow = { down: 0, right: 1, left: 1, up: 2 };
+const walkWidth = 24;
+const walkHeight = 32;
+
+export function drawWorld(canvas, state, time, imageFor, symbols, hero, pose) {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  const [left,top]=camera(canvas,state).map(value=>value*tile);
+  const [left,top]=camera(canvas,pose).map(value=>Math.round(value*tile));
   ctx.save();
   ctx.translate(-left,-top);
   ctx.drawImage(ground(state),0,0);
   sceneObjects(ctx,state,time,imageFor,symbols);
-  const x = state.x * tile;
-  const y = state.y * tile;
-  ink(ctx, '#d4b87588', x + 1, y + 21, tile - 2, 2);
-  ink(ctx, '#111824c9', x + 4, y + 18, 16, 5);
-  const hero = imageFor('mikado');
-  if (hero?.complete && hero.naturalWidth) ctx.drawImage(hero, 0, 0, 224, 184, x - 5, y - 12, 37, 35);
-  else {
+  const x = Math.round(pose.x * tile);
+  const y = Math.round(pose.y * tile);
+  ink(ctx, '#111824c9', x + 4, y + 19, 16, 5);
+  if (hero.complete && hero.naturalWidth) {
+    ctx.translate(x + tile / 2, y + tile);
+    if (pose.facing === 'left') ctx.scale(-1,1);
+    ctx.drawImage(hero, pose.frame * walkWidth, walkRow[pose.facing] * walkHeight, walkWidth, walkHeight,
+      -walkWidth / 2, -walkHeight, walkWidth, walkHeight);
+  } else {
     ink(ctx, '#e0e3ed', x + 8, y + 3, 8, 7);
     ink(ctx, '#7f89ac', x + 6, y + 10, 12, 10);
   }

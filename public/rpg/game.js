@@ -45,6 +45,9 @@ const state = restore(stored);
 if (!walkable(state,state.x,state.y)) [state.x,state.y]=floorAt(state).camp;
 const images={};
 const floors=new Map();
+const fieldSprite = new Image();
+fieldSprite.src = asset(units.mikado.sprite + '-walk');
+const stepDuration = 145;
 
 function imageFor(id) {
   if (!images[id]) {
@@ -63,11 +66,22 @@ function population() {
 }
 
 function paintField(time) {
-  drawWorld($('map'),state,time,imageFor,population().symbols);
+  const { x,y } = state;
+  const progress = travel ? Math.min(Math.max(0,(time-travel.started)/stepDuration),1) : 0;
+  drawWorld($('map'),state,time,imageFor,population().symbols,fieldSprite,{
+    x: x + (travel?.dx ?? 0) * progress,
+    y: y + (travel?.dy ?? 0) * progress,
+    facing,
+    frame: progress >= .18 && progress < .86 ? stride : 0,
+  });
 }
 
 let engagedSymbol;
 let walking = false;
+let facing = 'down';
+let stride = 2;
+let travel;
+let nextDirection;
 let active;
 let beforeBattle;
 let commands = {};
@@ -126,7 +140,8 @@ function renderField() {
 
 function animate(time) {
   if (!active && !document.hidden) paintField(time);
-  setTimeout(() => requestAnimationFrame(animate), 38);
+  if (travel) requestAnimationFrame(animate);
+  else setTimeout(() => requestAnimationFrame(animate), 38);
 }
 requestAnimationFrame(animate);
 setInterval(() => {
@@ -197,14 +212,26 @@ $('dialog-content').addEventListener('change',event=>{
 function same([x,y], ax, ay) { return x === ax && y === ay; }
 
 function startContact(symbol,previous) {
+  travel = undefined;
   beforeBattle=previous;
   engagedSymbol=symbol;
   begin(describeEncounter(symbol,state));
 }
 
-function step(x,y) {
-  if (active || menuOpen() || !walkable(state,x,y)) return false;
+async function step(x,y) {
+  if (active || menuOpen()) return false;
   const previous=[state.x,state.y];
+  const dx=x-state.x;
+  const dy=y-state.y;
+  facing=dx<0 ? 'left' : dx>0 ? 'right' : dy<0 ? 'up' : 'down';
+  if (!walkable(state,x,y)) return false;
+  const motion={dx,dy,started:performance.now()};
+  travel=motion;
+  stride=3-stride;
+  await wait(stepDuration);
+  if (travel!==motion) return false;
+  travel=undefined;
+  if (menuOpen()) return false;
   [state.x,state.y]=[x,y];
   const layout=floorAt(state);
   const threat=enemyAt(population(),x,y,performance.now());
@@ -241,14 +268,28 @@ function step(x,y) {
   return true;
 }
 
-async function walkTo(x, y) {
+async function moveBy(dx,dy) {
   if (walking || active || menuOpen()) return;
+  if (travel) {
+    nextDirection=[dx,dy];
+    return;
+  }
+  let direction=[dx,dy];
+  while (direction) {
+    nextDirection=undefined;
+    if (!await step(state.x+direction[0],state.y+direction[1])) break;
+    direction=nextDirection;
+  }
+  nextDirection=undefined;
+}
+
+async function walkTo(x, y) {
+  if (travel || walking || active || menuOpen()) return;
   const route = shortestPath(state,state.x,state.y,x,y);
   walking = true;
   try {
     for (const [cx,cy] of route) {
-      if (!step(cx,cy)) break;
-      await wait(95);
+      if (!await step(cx,cy)) break;
     }
   } finally { walking = false; }
 }
@@ -474,12 +515,11 @@ document.addEventListener('keydown', event => {
   const movement = direction[event.key];
   if (!movement || event.ctrlKey || event.metaKey || active || menuOpen() || walking) return;
   event.preventDefault();
-  step(state.x+movement[0], state.y+movement[1]);
+  void moveBy(...movement);
 });
 document.querySelectorAll('[data-move]').forEach(button => button.addEventListener('click', () => {
-  if (walking) return;
   const [dx,dy] = button.dataset.move.split(',').map(Number);
-  step(state.x+dx,state.y+dy);
+  void moveBy(dx,dy);
 }));
 $('save').addEventListener('click', () => save(true));
 $('formation').addEventListener('click', showFormation);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { moves, units } from './public/rpg/data.js';
+import { moves, officers, units } from './public/rpg/data.js';
 import { monsterFamilies, wildUnits } from './public/rpg/bestiary.js';
 import { audioSettings } from './public/rpg/audio.js';
 import { floorAt, stages } from './public/rpg/dungeons.js';
@@ -27,6 +27,31 @@ test('シンボルの戦闘は味方と敵を最大4人に制限する', () => {
   assert.equal(editParty(game, 'sui'), true);
   assert.equal(editParty(game, 'fuu'), true);
   assert.throws(() => startBattle(game, { foes: [...encounter.foes, 'fox'] }), RangeError);
+});
+
+test('副官8人を編成でき、既存の冒険には未加入の副官だけが加わる', () => {
+  const oldGame = newGame();
+  for (const id of officers.slice(1)) delete oldGame.members[id];
+  oldGame.members.shuka.xp = 17;
+  oldGame.x = 5;
+  oldGame.coins = 64;
+  const restored = restore(JSON.stringify(oldGame));
+  assert.deepEqual(restored.party, oldGame.party);
+  assert.deepEqual(restored.members.shuka, oldGame.members.shuka);
+  assert.equal(restored.x, 5);
+  assert.equal(restored.coins, 64);
+  assert.deepEqual(officers.map(id => units[id].name), ['シュカ','セイラ','パラム','ルア','クイナ','ソルベ','ルミ','シノ']);
+  for (const game of [newGame(), restored]) {
+    assert.equal(editParty(game, 'mikado'), true);
+    for (const id of officers.slice(1)) {
+      assert.equal(editParty(game, id), true);
+      const officer = startBattle(game, training).allies.at(-1);
+      assert.equal(officer.type, id);
+      const skills = learned(id, 5);
+      assert(skills.length > 0 && skills.every(skill => Object.hasOwn(moves, skill)));
+      assert.equal(editParty(game, id), true);
+    }
+  }
 });
 
 test('勝利時に経験値を一度だけ加算し、レベルに応じた技を習得する', () => {
