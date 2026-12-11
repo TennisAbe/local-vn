@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101222">
+  <title>星影の遠征 | NOCTALITH</title>
+  <link rel="stylesheet" href="/rpg/style.css">
+  <script type="module" src="/rpg/game.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="NOCTALITH 会話アプリのホーム"><span aria-hidden="true">✧</span> NOCTALITH</a>
+    <a class="return-link" href="/">‹ 会話アプリのホーム</a>
+  </header>
+  <main>
+    <header class="heading">
+      <div><h1>星影の遠征</h1><p id="objective">星影の森を抜け、遺跡への道を開く。</p></div>
+      <div class="wallet"><span id="coins"></span><button id="save" type="button">冒険を保存</button></div>
+    </header>
+    <section id="expedition" class="expedition" aria-label="フィールド">
+      <div class="world panel">
+        <div class="world-heading"><h2 id="location"></h2><span id="field-position"></span></div>
+        <canvas id="map" width="648" height="408" tabindex="0" aria-label="フィールド。矢印キー、WASD、移動ボタンまたはマップをクリックして移動"></canvas>
+        <div class="world-footer">
+          <div>
+            <p id="field-message" class="field-message" role="status">光る印のある敵に近づくと戦闘が始まります。</p>
+            <p class="help">矢印キー / WASD ・ マップをタップ</p>
+          </div>
+          <div class="direction-pad" aria-label="移動">
+            <button type="button" data-move="0,-1" aria-label="上へ">↑</button>
+            <button type="button" data-move="-1,0" aria-label="左へ">←</button>
+            <button type="button" data-move="0,1" aria-label="下へ">↓</button>
+            <button type="button" data-move="1,0" aria-label="右へ">→</button>
+          </div>
+        </div>
+      </div>
+      <aside class="panel travelling">
+        <div class="section-heading"><h2>旅の一行</h2><span id="party-count"></span></div>
+        <div id="party"></div>
+        <div class="party-actions">
+          <button id="formation" type="button">編成</button>
+          <button id="inventory" type="button">道具</button>
+          <button id="camp" type="button">野営地</button>
+        </div>
+      </aside>
+    </section>
+
+    <section id="combat" class="combat panel" aria-label="戦闘" hidden>
+      <header class="combat-title">
+        <div><p id="round"></p><h2 id="enemy-group"></h2></div>
+        <button id="retreat" type="button">退却</button>
+      </header>
+      <div class="arena">
+        <div class="side"><span class="side-name">味方</span><div id="allies" class="fighters"></div></div>
+        <div class="side"><span class="side-name">敵</span><div id="enemies" class="fighters"></div></div>
+      </div>
+      <div class="battle-controls">
+        <div class="battle-log" aria-live="polite"><p id="battle-message"></p><ol id="battle-history"></ol></div>
+        <div id="orders">
+          <div class="section-heading"><h3 id="order-title"></h3><span id="ordered"></span></div>
+          <div id="commands" class="commands"></div>
+          <div id="targets" class="targets"></div>
+          <div class="confirm-row"><button id="basic" type="button">全員 通常攻撃</button><button id="fight" class="primary" type="button" disabled>戦う</button></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="game-dialog" aria-labelledby="dialog-title">
+    <div class="section-heading"><h2 id="dialog-title"></h2><button id="dialog-close" aria-label="閉じる" type="button">×</button></div>
+    <div id="dialog-content"></div>
+  </dialog>
+</body>
+</html>

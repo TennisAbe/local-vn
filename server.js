@@ -19,6 +19,7 @@ import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
 import { loadWorldLore } from './world-lore.js';
 import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from './world-assets.js';
+import { units as battleUnits } from './public/rpg/data.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const host = process.env.HOST || '127.0.0.1';
@@ -406,8 +407,17 @@ async function characterSettings(req, res, id) {
   });
 }
 
+const battleAssets = Object.values(battleUnits).flatMap(({ sprite, wild }) =>
+  wild ? [sprite] : ['idle', 'attack', 'hit'].map(motion => sprite + '-' + motion));
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/rpg', ['rpg/index.html', 'text/html; charset=utf-8']],
+  ['/rpg/', ['rpg/index.html', 'text/html; charset=utf-8']],
+  ['/rpg/style.css', ['rpg/style.css', 'text/css; charset=utf-8']],
+  ...['game', 'data', 'rules', 'world'].map(name =>
+    ['/rpg/' + name + '.js', ['rpg/' + name + '.js', 'text/javascript; charset=utf-8']]),
+  ...['arena', ...battleAssets].map(name =>
+    ['/rpg/assets/' + name + '.webp', ['rpg/assets/' + name + '.webp', 'image/webp']]),
   ['/character-editor.js', ['character-editor.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/stage-portraits.js', ['stage-portraits.js', 'text/javascript; charset=utf-8']],

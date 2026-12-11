@@ -1,0 +1,422 @@
+import { moves, shop, stages, units } from './data.js';
+import {
+  actionTargets, actions, editParty, finishBattle, learned, living, nextLevel, partyLimit, recruit,
+  rest, restore, result, saveKey, startBattle, stats, takeAction, turnQueue,
+} from './rules.js';
+import { drawWorld, shortestPath, tile, walkable } from './world.js';
+
+const $ = id => document.getElementById(id);
+const wait = millis => new Promise(resolve => setTimeout(resolve, millis));
+const asset = file => '/rpg/assets/' + file + '.webp';
+const dialog = $('game-dialog');
+let stored;
+try { stored = localStorage.getItem(saveKey); } catch {}
+const state = restore(stored);
+if (!walkable(state.stage, state.x, state.y)) [state.x, state.y] = stages[state.stage].camp;
+const images = {};
+for (const [id, unit] of Object.entries(units)) {
+  if (unit.wild || id === 'mikado') {
+    const image = new Image();
+    image.src = asset(unit.sprite + (unit.wild ? '' : '-idle'));
+    images[id] = image;
+  }
+}
+let walking = false;
+let active;
+let beforeBattle;
+let commands = {};
+let orderIndex = 0;
+let picked;
+let resolving = false;
+let encounterSummary;
+let announcements = [];
+
+function save(explicit = false) {
+  try {
+    localStorage.setItem(saveKey, JSON.stringify(state));
+    if (explicit) fieldMessage('冒険の記録を保存しました。');
+  } catch {
+    fieldMessage('このブラウザでは冒険の記録を保存できません。');
+  }
+}
+
+function fieldMessage(text) {
+  $('field-message').textContent = text;
+}
+
+function meter(value, max, kind = 'hp') {
+  const percentage = Math.round(100 * value / max);
+  return `<div class="gauge ${kind}" aria-hidden="true"><i style="width:${percentage}%"></i></div>`;
+}
+
+function sprite(id, side = 'allies') {
+  const unit = units[id];
+  if (unit.wild) return `<img class="monster ${side === 'allies' ? 'friendly' : ''}" src="${asset(unit.sprite)}" alt="">`;
+  const base = unit.sprite;
+  return `<span class="sprite ally" aria-hidden="true" style="--idle:url(${asset(base + '-idle')});--attack:url(${asset(base + '-attack')});--hit:url(${asset(base + '-hit')})"></span>`;
+}
+
+function renderField() {
+  $('location').textContent = stages[state.stage].name;
+  $('field-position').textContent = state.cleared.includes('eclipse') ? '遠征完了' : '探索中';
+  $('objective').textContent = state.cleared.includes('eclipse') ? '星蝕の番人を倒し、遠征を終えた。'
+    : state.stage === 'ruin' ? '遺跡の奥で、星蝕の番人を倒す。'
+    : '星影の森を抜け、遺跡への道を開く。';
+  $('coins').textContent = state.coins + ' G';
+  $('party-count').textContent = state.party.length + ' / ' + partyLimit;
+  $('party').innerHTML = state.party.map(id => {
+    const member = state.members[id];
+    const max = stats(id, member.level);
+    return `<article class="member">
+      <div class="member-portrait">${sprite(id)}</div>
+      <div class="member-info">
+        <div class="member-line"><b>${units[id].name}</b><small>Lv.${member.level}</small></div>
+        <div class="resource"><span>HP</span>${meter(member.hp,max.hp)}<span>${member.hp}/${max.hp}</span></div>
+        <div class="resource"><span>MP</span>${meter(member.mp,max.mp,'mp')}<span>${member.mp}/${max.mp}</span></div>
+      </div>
+    </article>`;
+  }).join('');
+  drawWorld($('map'), state, performance.now(), images);
+}
+
+function animate(time) {
+  if (!active && !document.hidden) drawWorld($('map'), state, time, images);
+  setTimeout(() => requestAnimationFrame(animate), 38);
+}
+requestAnimationFrame(animate);
+
+function open(title, content) {
+  $('dialog-title').textContent = title;
+  $('dialog-content').innerHTML = content;
+  if (!dialog.open) dialog.showModal();
+}
+
+function showFormation() {
+  const roster = Object.entries(state.members);
+  open('パーティ編成', `<p class="dialog-note">編成中 ${state.party.length} / ${partyLimit}</p>${roster.map(([id, member]) => {
+    const inParty = state.party.includes(id);
+    const skills = learned(id, member.level).map(skill => moves[skill].name).join(' ・ ') || '通常攻撃';
+    const xp = nextLevel(member.level);
+    const disabled = inParty ? state.party.length === 1
+      : state.party.length >= partyLimit || member.hp === 0;
+    return `<div class="dialog-line"><div><b>${units[id].name}</b> <small>Lv.${member.level} · ${xp ? `${member.xp}/${xp} EXP` : '最高レベル'}</small>
+      <p class="dialog-note">${skills}</p></div>
+      <button type="button" data-roster="${id}" ${disabled ? 'disabled' : ''}>${inParty ? '外す' : '加える'}</button></div>`;
+  }).join('')}`);
+}
+
+function showInventory(item) {
+  open('道具袋', `<p class="dialog-note">星摘み草はHPを26、月のしずくはMPを10回復します。</p>
+    ${Object.entries(shop).map(([id, entry]) => `<div class="dialog-line"><div><b>${entry.name}</b> <small>× ${state.items[id]}</small></div>
+      <button type="button" data-item="${id}" ${state.items[id] ? '' : 'disabled'}>使う相手を選ぶ</button></div>`).join('')}
+    ${item ? `<p>${shop[item].name}を使う相手</p><div class="dialog-buttons">${state.party.map(id => {
+      const member = state.members[id];
+      const field = item === 'herb' ? 'hp' : 'mp';
+      return `<button type="button" data-use="${item}" data-member="${id}"
+        ${member.hp === 0 || member[field] >= stats(id,member.level)[field] ? 'disabled' : ''}>${units[id].name}</button>`;
+    }).join('')}</div>` : ''}`);
+}
+
+function showCamp() {
+  open('野営地', `<p class="dialog-note">全員のHPとMPを回復できます。所持金 ${state.coins} G</p>
+    <div class="dialog-buttons"><button class="primary" type="button" data-rest>休む（無料）</button></div>
+    ${Object.entries(shop).map(([id, entry]) => `<div class="dialog-line"><div><b>${entry.name}</b> <small>所持 ${state.items[id]}</small></div>
+      <button type="button" data-buy="${id}" ${state.coins >= entry.price ? '' : 'disabled'}>${entry.price} G で買う</button></div>`).join('')}`);
+}
+
+function same([x,y], ax, ay) { return x === ax && y === ay; }
+
+function step(x, y) {
+  if (active || dialog.open || !walkable(state.stage, x, y)) return false;
+  const previous = [state.x, state.y];
+  [state.x, state.y] = [x,y];
+  const stage = stages[state.stage];
+  const encounter = stage.encounters.find(e => same(e.at, x,y) && !state.cleared.includes(e.id));
+  if (encounter) {
+    beforeBattle = previous;
+    begin(encounter);
+    return false;
+  }
+  if (same(stage.portal.at,x,y)) {
+    if (stage.portal.needs && !state.cleared.includes(stage.portal.needs)) {
+      fieldMessage('森の門番を倒すと、先へ進めます。');
+    } else {
+      state.stage = stage.portal.to;
+      [state.x,state.y] = stages[state.stage].camp;
+      fieldMessage(stages[state.stage].name + 'に着きました。');
+      renderField();
+      save();
+      return false;
+    }
+  }
+  if (same(stage.chest.at,x,y) && !state.opened.includes(state.stage)) {
+    state.opened.push(state.stage);
+    state.items[stage.chest.item] += 1;
+    state.coins += stage.chest.coins;
+    fieldMessage('宝箱から' + shop[stage.chest.item].name + 'と ' + stage.chest.coins + ' G を手に入れた。');
+    renderField();
+  }
+  if (same(stage.camp,x,y)) fieldMessage('野営地に着きました。「野営地」から休息や買い物ができます。');
+  save();
+  return true;
+}
+
+async function walkTo(x, y) {
+  if (walking || active || dialog.open) return;
+  const route = shortestPath(state.stage, state.x, state.y, x,y);
+  walking = true;
+  try {
+    for (const [cx,cy] of route) {
+      if (!step(cx,cy)) break;
+      await wait(95);
+    }
+  } finally { walking = false; }
+}
+
+function begin(encounter) {
+  active = startBattle(state, encounter);
+  encounterSummary = null;
+  commands = {};
+  orderIndex = 0;
+  picked = null;
+  resolving = false;
+  announcements = [];
+  $('combat').hidden = false;
+  $('expedition').hidden = true;
+  $('save').disabled = true;
+  $('enemy-group').textContent = encounter.name;
+  battleNotice(encounter.name + 'が行く手をふさいだ。');
+  renderBattle();
+  $('combat').scrollIntoView({ block: 'nearest' });
+}
+
+function battleNotice(text) {
+  $('battle-message').textContent = text;
+  announcements.unshift(text);
+  $('battle-history').replaceChildren(...announcements.slice(1,4).map(line => {
+    const node = document.createElement('li');
+    node.textContent = line;
+    return node;
+  }));
+}
+
+function renderFighters(side) {
+  const current = !resolving ? living(active.allies)[orderIndex]?.key : null;
+  $(side).innerHTML = active[side].map(person => `<article data-fighter="${person.key}"
+    class="fighter${person.hp === 0 ? ' dead' : ''}${current === person.key ? ' current' : ''}">
+    ${sprite(person.type,side)}
+    <div class="label"><b>${person.name}</b>${meter(person.hp,person.maxHp)}
+      <small>HP ${person.hp}/${person.maxHp}${side === 'allies' ? ' ・ MP ' + person.mp : ''}</small>
+    </div></article>`).join('');
+}
+
+function renderOrders() {
+  const team = living(active.allies);
+  const current = team[orderIndex];
+  $('round').textContent = '第 ' + active.round + ' ラウンド';
+  $('ordered').textContent = orderIndex + ' / ' + team.length;
+  $('order-title').textContent = current ? current.name + 'の行動' : '行動を選びました';
+  $('commands').innerHTML = current ? actions(current, active).map(id => {
+    const move = moves[id];
+    return `<button type="button" data-command="${id}" aria-pressed="${picked === id}" ${move.cost > current.mp ? 'disabled' : ''}>
+      ${move.name}${move.cost ? `<small>MP ${move.cost}</small>` : move.item ? `<small>残り ${active.items[move.item]}</small>` : ''}
+    </button>`;
+  }).join('') : '';
+  $('targets').innerHTML = current && picked ? actionTargets(active, current, picked).map((target,index,all) =>
+    `<button type="button" data-target="${target.key}">${target.name}${all.filter(p => p.name === target.name).length > 1 ? ' ' + (index+1) : ''}</button>`).join('') : '';
+  if (!current && orderIndex) $('targets').innerHTML = '<button type="button" data-order-back>最後の指示を変更</button>';
+  $('fight').disabled = orderIndex !== team.length || resolving;
+  $('basic').disabled = resolving;
+  $('retreat').disabled = resolving;
+  $('orders').hidden = resolving;
+}
+
+function renderBattle() {
+  renderFighters('allies');
+  renderFighters('enemies');
+  renderOrders();
+}
+
+function commitCommand(id, target) {
+  const member = living(active.allies)[orderIndex];
+  if (!member) return;
+  commands[member.key] = { id, target };
+  orderIndex += 1;
+  picked = null;
+  renderBattle();
+}
+
+function cue(person, motion, hit) {
+  const fighter = $(person.side).querySelector(`[data-fighter="${person.key}"]`);
+  const art = fighter?.querySelector('.sprite,.monster');
+  if (!art) return;
+  art.dataset.motion = motion;
+  art.style.animation = 'none';
+  void art.offsetWidth;
+  art.style.animation = '';
+  if (hit) {
+    const label = document.createElement('span');
+    label.className = 'damage' + (hit.heal ? ' heal' : '');
+    label.textContent = (hit.heal ? '+' : '−') + hit.amount;
+    fighter.append(label);
+  }
+}
+
+async function round() {
+  if (!active || resolving || orderIndex !== living(active.allies).length) return;
+  resolving = true;
+  renderBattle();
+  for (const turn of turnQueue(active,commands)) {
+    const event = takeAction(active, turn);
+    if (!event) continue;
+    battleNotice(event.text);
+    cue(event.person,'attack');
+    await wait(150);
+    for (const hit of event.hits) cue(hit.victim, hit.heal ? 'idle' : 'hit', hit);
+    if (event.hits.length) {
+      battleNotice(event.hits.map(hit => hit.heal ? `${hit.victim.name}の${hit.field.toUpperCase()} +${hit.amount}`
+        : `${hit.victim.name}に ${hit.amount} ダメージ${hit.weak ? '（弱点）' : ''}${hit.defeated ? '、撃破' : ''}`).join(' ・ '));
+    }
+    await wait(600);
+    renderFighters('allies');
+    renderFighters('enemies');
+    if (result(active)) break;
+  }
+  if (result(active)) {
+    conclude();
+  } else {
+    active.round += 1;
+    resolving = false;
+    orderIndex = 0;
+    commands = {};
+    picked = null;
+    renderBattle();
+  }
+}
+
+function conclude() {
+  encounterSummary = finishBattle(state, active);
+  save();
+  $('retreat').disabled = true;
+  if (encounterSummary.outcome === 'loss') {
+    open('野営地に戻った', '<p>一行は敗れ、所持金の一部を落としました。野営地で回復しました。</p><button class="primary" type="button" data-continue>探索に戻る</button>');
+    return;
+  }
+  const { xp, coins, growth, unlocks, offer } = encounterSummary;
+  const title = active.encounter.id === 'eclipse' ? '遠征完了' : '勝利';
+  const unlocked = unlocks.length ? `<p>${unlocks.map(id => units[id].name).join('、')}が控えに加わった。</p>` : '';
+  const offerButton = offer ? `<button type="button" data-recruit="${offer}">${units[offer].name}を仲間に迎える</button>` : '';
+  open(title, `<p>経験値 +${xp} ・ ${coins} G 獲得</p>
+    ${growth.map(({ id, level, skills }) => `<div class="growth">${units[id].name}が Lv.${level} になった。
+      ${skills.length ? `<p>新しい技「${skills.map(skill => moves[skill].name).join('」「')}」を習得。</p>` : ''}</div>`).join('')}
+    ${unlocked}<div class="dialog-buttons">${offerButton}<button class="primary" type="button" data-continue>探索に戻る</button></div>`);
+}
+
+function exitBattle(message) {
+  const outcome = encounterSummary?.outcome;
+  active = null;
+  encounterSummary = null;
+  resolving = false;
+  $('combat').hidden = true;
+  $('expedition').hidden = false;
+  $('save').disabled = false;
+  fieldMessage(message ?? (outcome === 'win' ? '一行は探索を再開した。' : '野営地で体勢を立て直しました。'));
+  renderField();
+  save();
+}
+
+$('orders').addEventListener('click', event => {
+  const button = event.target.closest('button:not(:disabled)');
+  if (!button || !active || resolving) return;
+  const { command, target, orderBack } = button.dataset;
+  if (orderBack !== undefined) {
+    orderIndex -= 1;
+    delete commands[living(active.allies)[orderIndex].key];
+    renderBattle();
+  }
+  if (command) {
+    const shape = moves[command].target;
+    if (['self','allies','enemies'].includes(shape)) commitCommand(command);
+    else { picked = command; renderOrders(); }
+  }
+  if (target && picked) commitCommand(picked,target);
+});
+$('basic').addEventListener('click', () => {
+  for (const person of living(active.allies)) commands[person.key] = { id: 'strike' };
+  orderIndex = living(active.allies).length;
+  picked = null;
+  renderBattle();
+});
+$('fight').addEventListener('click', round);
+$('retreat').addEventListener('click', () => {
+  if (!active || resolving || active.encounter.boss) {
+    if (active?.encounter.boss) battleNotice('門番との戦いでは退却できません。');
+    return;
+  }
+  for (const { type, hp, mp } of active.allies) Object.assign(state.members[type], { hp, mp });
+  state.items = { ...active.items };
+  [state.x,state.y] = beforeBattle;
+  exitBattle('一行は敵から距離を取った。');
+});
+$('map').addEventListener('click', event => {
+  const { left, top, width, height } = $('map').getBoundingClientRect();
+  walkTo(Math.floor((event.clientX-left) / width * $('map').width / tile),
+    Math.floor((event.clientY-top) / height * $('map').height / tile));
+});
+const direction = { ArrowLeft:[-1,0], a:[-1,0], ArrowRight:[1,0], d:[1,0],
+  ArrowUp:[0,-1], w:[0,-1], ArrowDown:[0,1], s:[0,1] };
+document.addEventListener('keydown', event => {
+  const movement = direction[event.key];
+  if (!movement || event.ctrlKey || event.metaKey || active || dialog.open || walking) return;
+  event.preventDefault();
+  step(state.x+movement[0], state.y+movement[1]);
+});
+document.querySelectorAll('[data-move]').forEach(button => button.addEventListener('click', () => {
+  if (walking) return;
+  const [dx,dy] = button.dataset.move.split(',').map(Number);
+  step(state.x+dx,state.y+dy);
+}));
+$('save').addEventListener('click', () => save(true));
+$('formation').addEventListener('click', showFormation);
+$('inventory').addEventListener('click', () => showInventory());
+$('camp').addEventListener('click', async () => {
+  const [x,y] = stages[state.stage].camp;
+  if (!same([x,y],state.x,state.y)) await walkTo(x,y);
+  if (!active && same([x,y],state.x,state.y)) showCamp();
+});
+$('dialog-close').addEventListener('click', () => dialog.close());
+dialog.addEventListener('close', () => {
+  if (active && encounterSummary) exitBattle();
+});
+$('dialog-content').addEventListener('click', event => {
+  const button = event.target.closest('button:not(:disabled)');
+  if (!button) return;
+  const data = button.dataset;
+  if (data.continue !== undefined) dialog.close();
+  if (data.recruit && encounterSummary?.offer === data.recruit && recruit(state,data.recruit,active.encounter.level ?? 1)) {
+    button.replaceWith(Object.assign(document.createElement('p'), { textContent: units[data.recruit].name + 'が控えに加わった。' }));
+    encounterSummary.offer = null;
+    save();
+  }
+  if (data.roster && editParty(state,data.roster)) {
+    save(); renderField(); showFormation();
+  }
+  if (data.item) showInventory(data.item);
+  if (data.use && state.items[data.use] > 0) {
+    const member = state.members[data.member];
+    const field = data.use === 'herb' ? 'hp' : 'mp';
+    member[field] = Math.min(stats(data.member,member.level)[field],member[field]+moves[data.use].power);
+    state.items[data.use] -= 1;
+    save(); renderField(); showInventory();
+    fieldMessage(units[data.member].name + 'に' + shop[data.use].name + 'を使った。');
+  }
+  if (data.rest !== undefined) {
+    rest(state); save(); renderField(); dialog.close(); fieldMessage('一行は野営地で休み、HPとMPが全回復した。');
+  }
+  if (data.buy && state.coins >= shop[data.buy].price) {
+    state.coins -= shop[data.buy].price;
+    state.items[data.buy] += 1;
+    save(); renderField(); showCamp();
+  }
+});
+renderField();
