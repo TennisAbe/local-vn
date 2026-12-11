@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#101416">
+  <meta name="theme-color" content="#0c1019">
   <title>NOCTALITH</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
@@ -32,11 +32,11 @@
     <section id="list-view" aria-labelledby="list-title">
       <div class="list-heading">
         <h1 id="list-title">シナリオ</h1>
+        <div class="list-tools">
+          <button type="button" id="characters-button" disabled>キャラ設定</button>
+          <button type="button" id="create-character-button">＋ キャラを追加</button>
+        </div>
         <button type="button" class="primary" id="create-button">＋ 新規シナリオ</button>
-      </div>
-      <div class="character-actions">
-        <button type="button" id="characters-button" disabled>キャラ設定</button>
-        <button type="button" id="create-character-button">＋ キャラを追加</button>
       </div>
       <div id="session-list" class="session-list"></div>
       <p id="list-status" role="status"></p>

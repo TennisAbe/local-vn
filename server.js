@@ -412,6 +412,8 @@ const files = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/stage-portraits.js', ['stage-portraits.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/fonts/shippori-mincho-medium.woff2', ['fonts/shippori-mincho-medium.woff2', 'font/woff2']],
+  ['/fonts/cinzel-semibold.woff2', ['fonts/cinzel-semibold.woff2', 'font/woff2']],
   ...locations.map(({ image }) => [image, [image.slice(1), 'image/webp']]),
 ]);
 const portraitFiles = new Map(Object.values(cast).filter(character => character.portrait && character.ref).map(character =>
