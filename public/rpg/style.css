@@ -36,6 +36,9 @@ h2{font-size:23px;line-height:1.3}
 .palace-heading h2{font-size:clamp(26px,4.5vw,43px);color:var(--gold)}
 .palace-heading p:first-of-type{margin-top:5px}
 #expedition-progress{margin-top:7px;color:#e2cdb1;font-size:13px}
+.palace-tools{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin-top:7px}
+.palace-tools #expedition-progress{margin:0}
+.palace-tools button{min-height:36px;padding:4px 12px;background:#252030ed;border-color:#d0ad79}
 .stage-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:13px}
 .stage-card{display:grid;grid-template-columns:minmax(0,1fr) 45px;grid-template-areas:"intro monster" "details monster" "footer footer";gap:3px 8px;padding:11px;border-radius:8px;border:1px solid #554759;background:#242133}
 .stage-card h3{grid-area:intro;font-size:16px;line-height:1.4}
@@ -77,6 +80,14 @@ h2{font-size:23px;line-height:1.3}
 .fighter{position:relative;display:grid;justify-items:center;align-content:end;min-height:107px;padding:2px;border:1px solid transparent;border-radius:9px}
 .fighter.current{border-color:#f2d18b95;background:#e6bf6020}
 .fighter.dead{opacity:.31;filter:grayscale(.65)}
+.fighter-art{position:relative;width:100%;display:grid;justify-items:center}
+#enemies .fighter-art{padding-top:15px}
+.fighter:has([data-enemy-target]){cursor:pointer}
+.fighter-art .target-arrow{position:absolute;z-index:2;left:50%;top:-12px;translate:-50% 0;display:grid;place-items:center;
+  width:44px;min-height:44px;padding:0;border-radius:50%;border:1px solid #dec18a;background:#221b2cea;color:#ffe0a2}
+.target-arrow::before{content:"";width:19px;height:20px;background:currentColor;clip-path:polygon(33% 0,67% 0,67% 47%,100% 47%,50% 100%,0 47%,33% 47%)}
+.fighter:hover .target-arrow:not(.target-mark),.fighter-art .target-arrow:focus-visible{background:#f4daaa;color:#37233a}
+.fighter-art .target-mark{pointer-events:none}
 .sprite{display:block;width:100%;aspect-ratio:224/184;background-repeat:no-repeat;background-size:300% 200%;background-position:0 0;image-rendering:auto}
 .sprite.ally{width:clamp(65px,13.4vw,164px);max-width:100%;background-image:var(--idle);animation:cels 2.4s steps(1,end) infinite}
 .sprite.ally[data-motion=attack]{background-image:var(--attack);animation-duration:.72s;animation-iteration-count:1}
@@ -105,6 +116,9 @@ h2{font-size:23px;line-height:1.3}
 .commands button,.targets button{min-height:38px;padding:5px 9px}
 .commands button[aria-pressed=true]{border-color:var(--gold);color:#ffe7b3}
 .commands small{display:block;color:var(--muted);font-size:10px}
+.commands img{display:block;object-fit:contain;margin:0 auto 2px}
+.move-detail{color:#f8e0b8;border-left:2px solid #c7a26a;background:#302739;padding:7px 9px;margin-top:8px;font-size:13px}
+.targets{align-items:center;font-size:13px;color:var(--muted)}
 .confirm-row{justify-content:space-between}
 .confirm-row button:last-child{min-width:100px}
 dialog{color:var(--ink);background:#201b2d;border:1px solid #ab8e7190;border-radius:12px;padding:17px;width:min(520px,calc(100% - 24px));max-height:88dvh;overscroll-behavior:contain}
@@ -119,6 +133,16 @@ dialog button{min-height:38px}
 .audio-controls .audio-mute{display:flex;gap:8px}
 .audio-controls .audio-mute input{width:auto}
 #dialog-content{display:grid;gap:9px}
+#game-dialog>.section-heading{position:sticky;z-index:3;top:-17px;background:#201b2d;padding:8px 0}
+.shop-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;color:var(--gold)}
+.shop-toolbar button[aria-pressed=true]{border-color:var(--gold);color:#ffe7b3}
+.shop-notice:empty{display:none}
+.item-row{display:grid;grid-template-columns:56px minmax(0,1fr) auto;align-items:center;gap:8px;
+  padding:7px;border:1px solid #5b4a59;border-radius:8px;background:#282136}
+.item-row img{object-fit:contain;border-radius:5px;background:radial-gradient(#534053,#231d31)}
+.item-row p,.item-row small{color:var(--muted);font-size:12px}
+.item-row button{padding:4px 7px;font-size:12px}
+@media(max-width:430px){.item-row{grid-template-columns:44px minmax(0,1fr) auto}.item-row img{width:44px;height:44px}}
 .dialog-line{display:flex;justify-content:space-between;align-items:center;gap:9px;padding:6px 0;border-top:1px solid #e4bd7926}
 .dialog-line small,.dialog-note{color:var(--muted)}
 .dialog-line>div{min-width:0}

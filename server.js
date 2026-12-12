@@ -19,7 +19,7 @@ import { generateReply, opening, parseInput } from './story.js';
 import { memoryNoteLimit } from './story-memory.js';
 import { loadWorldLore } from './world-lore.js';
 import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from './world-assets.js';
-import { units as battleUnits } from './public/rpg/data.js';
+import { shop as battleShop, units as battleUnits } from './public/rpg/data.js';
 import { audioFiles } from './public/rpg/audio.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -419,7 +419,7 @@ const files = new Map([
     ['/rpg/' + name + '.js', ['rpg/' + name + '.js', 'text/javascript; charset=utf-8']]),
   ...audioFiles.map(name => ['/rpg/audio/' + name,
     ['rpg/audio/' + name, name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav']]),
-  ...['arena', 'C000161-walk', ...battleAssets].map(name =>
+  ...['arena', 'C000161-walk', ...battleAssets, ...Object.values(battleShop).map(item => item.sprite)].map(name =>
     ['/rpg/assets/' + name + '.webp', ['rpg/assets/' + name + '.webp', 'image/webp']]),
   ['/character-editor.js', ['character-editor.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],

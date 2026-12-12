@@ -1,4 +1,4 @@
-import { moves, officers, units } from './data.js';
+import { moves, officers, shop, units } from './data.js';
 import { columns, rows, floorAt, stageAvailable, stageCleared, stages } from './dungeons.js';
 
 export const partyLimit = 4;
@@ -26,7 +26,9 @@ export function recruit(state, id, level = 1) {
 }
 
 export function newGame() {
-  const state = { version: 3, inPalace: true, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items: { herb: 3, ether: 1 },
+  const items = Object.fromEntries(Object.keys(shop).map(id => [id, 0]));
+  Object.assign(items, { herb: 3, ether: 1 });
+  const state = { version: 3, inPalace: true, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items,
     members: {}, party: ['mikado', 'homura', 'shuka', 'sui'], cleared: [], opened: [], wins: 0 };
   for (const id of [...state.party, 'fuu', ...officers]) recruit(state, id);
   return state;
@@ -66,6 +68,10 @@ export function restore(json) {
       member.hp = Math.max(0, Math.min(member.hp, max.hp));
       member.mp = Math.max(0, Math.min(member.mp, max.mp));
     }
+    state.items = Object.fromEntries(Object.keys(shop).map(id => {
+      const count = state.items[id];
+      return [id, Number.isSafeInteger(count) && count >= 0 ? count : 0];
+    }));
     for (const id of officers) recruit(state, id);
     return state;
   } catch {
@@ -81,6 +87,43 @@ export function enterDungeon(state,id) {
     [state.x,state.y]=floorAt(state).camp;
   }
   state.inPalace=false;
+  return true;
+}
+
+export function buyItem(state, id) {
+  if (!state.inPalace || !Object.hasOwn(shop, id) || state.coins < shop[id].price
+      || state.items[id] >= Number.MAX_SAFE_INTEGER) return false;
+  state.coins -= shop[id].price;
+  state.items[id] = (state.items[id] ?? 0) + 1;
+  return true;
+}
+
+function recoveryAmount(move, member, max, level = 0) {
+  if (move.target === 'fallen') return member.hp === 0 ? Math.ceil(max*move.power) : 0;
+  if (member.hp === 0) return 0;
+  return Math.max(0, Math.min(max-member[move.field ?? 'hp'], move.power+level*2));
+}
+
+export function fieldItemTargets(state, id) {
+  if (!Object.hasOwn(shop,id) || shop[id].category !== 'recovery' || !state.items[id]) return [];
+  const item = shop[id];
+  return state.party.filter(memberId => {
+    const member = state.members[memberId];
+    return recoveryAmount(item,member,stats(memberId,member.level)[item.field]) > 0;
+  });
+}
+
+export function useFieldItem(state, id, memberId) {
+  const targets = fieldItemTargets(state,id);
+  if (!targets.length) return false;
+  const item = shop[id];
+  const recipients = item.target === 'allies' ? targets : targets.filter(target => target === memberId);
+  if (!recipients.length) return false;
+  for (const key of recipients) {
+    const member = state.members[key];
+    member[item.field] += recoveryAmount(item,member,stats(key,member.level)[item.field]);
+  }
+  state.items[id] -= 1;
   return true;
 }
 
@@ -119,13 +162,17 @@ export const result = battle => !living(battle.allies).length ? 'loss' : !living
 
 export function actions(person, battle) {
   return ['strike', ...learned(person.type, person.level), 'guard',
-    ...Object.keys(battle.items).filter(id => battle.items[id] && person.side === 'allies')];
+    ...Object.keys(shop).filter(id => battle.items[id] > 0 && person.side === 'allies')];
 }
 
 export function actionTargets(battle, source, id) {
   const move = moves[id];
   const opposing = source.side === 'allies' ? 'enemies' : 'allies';
   if (move.target === 'self') return [source];
+  if (move.field) {
+    const max = move.field === 'hp' ? 'maxHp' : 'maxMp';
+    return battle[source.side].filter(person => recoveryAmount(move,person,person[max]) > 0);
+  }
   return living(battle[move.target.startsWith('all') ? source.side : opposing]);
 }
 
@@ -159,18 +206,20 @@ export function takeAction(battle, { person, command }, rng = Math.random) {
     person.guarding = true;
     return { person, move, hits: [], text: person.name + 'は身を守った。' };
   }
-  const heal = move.target.startsWith('all');
+  const heal = Boolean(move.field || move.target.startsWith('all'));
   const hits = recipients.map(victim => {
     if (heal) {
-      const field = id === 'ether' ? 'mp' : 'hp';
+      const field = move.field ?? 'hp';
       const max = field === 'mp' ? victim.maxMp : victim.maxHp;
-      const amount = Math.min(max - victim[field], move.power + (move.item ? 0 : person.level * 2));
+      const amount = recoveryAmount(move,victim,max,move.item ? 0 : person.level);
       victim[field] += amount;
-      return { victim, amount, heal: true, field };
+      return { victim, amount, heal: true, field, revived: move.target === 'fallen' };
     }
     const weak = Boolean(move.element && move.element === units[victim.type].weak);
-    const power = (person.atk + move.power - Math.floor(victim.def * .58)) * (weak ? 1.4 : 1);
-    const amount = Math.min(victim.hp, Math.max(1, Math.floor((power + rng() * 4 - 2) * (victim.guarding ? .46 : 1))));
+    const base = move.fixedDamage ? move.power : person.atk+move.power-Math.floor(victim.def*.58);
+    const spread = move.fixedDamage ? 0 : rng()*4-2;
+    const power = base*(weak ? 1.4 : 1)+spread;
+    const amount = Math.min(victim.hp, Math.max(1, Math.floor(power*(victim.guarding ? .46 : 1))));
     victim.hp -= amount;
     return { victim, amount, weak, defeated: victim.hp === 0 };
   });

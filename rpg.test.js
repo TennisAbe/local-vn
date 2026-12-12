@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { moves, officers, units } from './public/rpg/data.js';
+import { moveDescription, moves, officers, shop, units } from './public/rpg/data.js';
 import { monsterFamilies, wildUnits } from './public/rpg/bestiary.js';
 import { audioSettings } from './public/rpg/audio.js';
 import { floorAt, stageAvailable, stageCleared, stageOrder, stages } from './public/rpg/dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, poolFor, removeSymbol, respawnDelay } from './public/rpg/encounters.js';
-import { editParty, enterDungeon, finishBattle, learned, living, newGame, restore, startBattle, stats, takeAction, turnQueue } from './public/rpg/rules.js';
+import { actionTargets, buyItem, editParty, enterDungeon, finishBattle, learned, living, newGame, restore,
+  startBattle, stats, takeAction, turnQueue, useFieldItem } from './public/rpg/rules.js';
 import { shortestPath, walkable } from './public/rpg/world.js';
 
 const fixed = () => .5;
@@ -15,6 +16,52 @@ test('RPGの消音と音量を復元し、不正な設定は安全な範囲に�
   assert.deepEqual(audioSettings('{"music":0,"effects":71,"muted":true}'), { music:0, effects:71, muted:true });
   assert.deepEqual(audioSettings('{"music":-9,"effects":190,"muted":"false"}'), { music:0, effects:100, muted:false });
   assert.deepEqual(audioSettings('{'), { music:52, effects:64, muted:false });
+});
+
+test('道具屋の22種類を説明でき、旧セーブの道具を引き継いで残金の範囲で購入できる', () => {
+  assert.equal(Object.keys(shop).length,22);
+  assert(Object.keys(moves).every(id=>moveDescription(id).length>0));
+  const old = newGame();
+  old.items = { herb: 7, ether: 3 };
+  const state = restore(JSON.stringify(old));
+  assert.equal(state.items.herb,7);
+  assert.equal(state.items.ether,3);
+  assert.equal(state.items.emberJar,0);
+  assert.equal(buyItem(state,'salve'),false);
+  assert.equal(buyItem(state,'herb'),true);
+  assert.equal(state.items.herb,8);
+  assert.equal(state.coins,6);
+  assert.equal(enterDungeon(state,'wood'),true);
+  assert.equal(buyItem(state,'herb'),false);
+});
+
+test('回復・復活・属性攻撃の道具が対象に効果を与え、使った時だけ個数が減る', () => {
+  const state = newGame();
+  Object.assign(state.items,{ incense:1, feather:1, emberJar:1, bell:1 });
+  state.members.mikado.hp = 1;
+  state.members.homura.hp = 0;
+  assert.equal(useFieldItem(state,'incense'),true);
+  assert.equal(state.members.mikado.hp,41);
+  assert.equal(state.members.homura.hp,0);
+  assert.equal(state.items.incense,0);
+  assert.equal(useFieldItem(state,'emberJar','mikado'),false);
+  const battle = startBattle(state,{ ...training, level:18 });
+  const [mikado,homura]=battle.allies;
+  assert.deepEqual(actionTargets(battle,mikado,'feather'),[homura]);
+  assert.equal(takeAction(battle,{person:mikado,command:{id:'feather',target:homura.key}},fixed).hits[0].revived,true);
+  assert.equal(homura.hp,18);
+  assert.equal(battle.items.feather,0);
+  const enemy = battle.enemies[0];
+  const attack = takeAction(battle,{person:mikado,command:{id:'emberJar',target:enemy.key}},fixed);
+  assert.equal(attack.hits[0].victim,enemy);
+  assert.equal(attack.hits[0].amount,84);
+  assert.equal(battle.items.emberJar,0);
+  assert.equal(takeAction(battle,{person:mikado,command:{id:'bell'}},fixed),null);
+  assert.equal(battle.items.bell,1);
+  homura.mp = 0;
+  const restoreMp=takeAction(battle,{person:mikado,command:{id:'bell'}},fixed);
+  assert.deepEqual(restoreMp.hits.map(hit=>[hit.victim.key,hit.field,hit.amount]),[['homura','mp',12]]);
+  assert.equal(battle.items.bell,0);
 });
 
 test('シンボルの戦闘は味方と敵を最大4人に制限する', () => {

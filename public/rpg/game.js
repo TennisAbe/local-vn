@@ -1,11 +1,12 @@
 import { createAudio } from './audio.js';
-import { moves, shop, units } from './data.js';
+import { elements, moveDescription, moves, shop, units } from './data.js';
 import { monsterFamilies } from './bestiary.js';
 import { columns, rows, finalBossId, floorAt, floorKey, stageAvailable, stageCleared, stageOrder, stages } from './dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, removeSymbol } from './encounters.js';
 import {
-  actionTargets, actions, editParty, enterDungeon, finishBattle, learned, living, nextLevel, partyLimit, recruit,
-  rest, restore, result, saveKey, startBattle, stats, takeAction, turnQueue,
+  actionTargets, actions, buyItem, editParty, enterDungeon, fieldItemTargets, finishBattle, learned,
+  living, nextLevel, partyLimit, recruit, rest, restore, result, saveKey, startBattle, stats,
+  takeAction, turnQueue, useFieldItem,
 } from './rules.js';
 import { drawWorld, shortestPath, tile, tileAt, viewColumns, viewRows, walkable } from './world.js';
 
@@ -97,6 +98,7 @@ let beforeBattle;
 let commands = {};
 let orderIndex = 0;
 let picked;
+let browsingItems = false;
 let resolving = false;
 let encounterSummary;
 let announcements = [];
@@ -152,7 +154,7 @@ function renderField() {
   const stage=stages[state.stage];
   $('palace').hidden=!state.inPalace;
   $('dungeon-field').hidden=state.inPalace;
-  $('camp').textContent=state.inPalace ? '休憩・補給' : '野営地';
+  $('camp').textContent=state.inPalace ? '休憩所' : '野営地';
   audio.track(state.inPalace || stage.theme==='forest' || stage.theme==='sky' ? 'forest' : 'ruins');
   if (state.inPalace) {
     renderPalace();
@@ -212,26 +214,43 @@ function showFormation() {
   }).join('')}`);
 }
 
-function showInventory(item) {
-  open('道具袋', `<p class="dialog-note">星摘み草はHPを26、月のしずくはMPを10回復します。</p>
-    ${Object.entries(shop).map(([id, entry]) => `<div class="dialog-line"><div><b>${entry.name}</b> <small>× ${state.items[id]}</small></div>
-      <button type="button" data-item="${id}" ${state.items[id] ? '' : 'disabled'}>使う相手を選ぶ</button></div>`).join('')}
-    ${item ? `<p>${shop[item].name}を使う相手</p><div class="dialog-buttons">${state.party.map(id => {
-      const member = state.members[id];
-      const field = item === 'herb' ? 'hp' : 'mp';
-      return `<button type="button" data-use="${item}" data-member="${id}"
-        ${member.hp === 0 || member[field] >= stats(id,member.level)[field] ? 'disabled' : ''}>${units[id].name}</button>`;
-    }).join('')}</div>` : ''}`);
+function itemRow(id, action = '') {
+  const item = shop[id];
+  return `<div class="item-row">
+    <img src="${asset(item.sprite)}" alt="" width="56" height="56">
+    <div><b>${item.name}</b> <small>所持 ${state.items[id]}</small><p>${moveDescription(id)}</p></div>
+    ${action}</div>`;
+}
+
+function showInventory(id, notice = '') {
+  if (id) {
+    const targets = fieldItemTargets(state,id);
+    const buttons = shop[id].target === 'allies'
+      ? '<button type="button" data-use="'+id+'">味方全員に使う</button>'
+      : targets.map(key=>`<button type="button" data-use="${id}" data-member="${key}">${units[key].name}</button>`).join('');
+    open('道具袋', itemRow(id)+`<div class="dialog-buttons"><button type="button" data-inventory>一覧に戻る</button>${targets.length ? buttons : ''}</div>`);
+    return;
+  }
+  const held = Object.keys(shop).filter(key=>state.items[key]>0);
+  open('道具袋', (notice ? `<p role="status">${notice}</p>` : '')+(held.length ? held.map(key=>itemRow(key,
+    shop[key].category === 'attack' ? '<small>戦闘用</small>' :
+    `<button type="button" data-item="${key}" ${fieldItemTargets(state,key).length ? '' : 'disabled'}>使う</button>`)).join('') : '<p>道具袋は空です。</p>'));
+}
+
+function showShop(category = 'recovery', notice = '') {
+  const filter = [['recovery','回復・復活'],['attack','攻撃']].map(([key,label])=>
+    `<button type="button" data-goods="${key}" aria-pressed="${category===key}">${label}</button>`).join('');
+  open('オルタパレスの道具屋', `<div class="shop-toolbar"><div class="dialog-buttons">${filter}</div><b>所持金 ${state.coins} G</b></div>
+    <p class="shop-notice" role="status">${notice}</p>`+Object.entries(shop).filter(([,item])=>item.category===category)
+    .map(([id,item])=>itemRow(id,`<button type="button" data-buy="${id}" aria-label="${item.name}を${item.price} Gで買う"
+      ${state.coins<item.price ? 'disabled' : ''}>${item.price} G で買う</button>`)).join(''));
 }
 
 function showCamp() {
-  open(state.inPalace ? 'オルタパレスの休憩所' : '野営地', `<p class="dialog-note">全員のHPとMPを回復できます。所持金 ${state.coins} G</p>
-    <div class="dialog-buttons"><button class="primary" type="button" data-rest>休む（無料）</button></div>
-    ${Object.entries(shop).map(([id, entry]) => `<div class="dialog-line"><div><b>${entry.name}</b> <small>所持 ${state.items[id]}</small></div>
-      <button type="button" data-buy="${id}" ${state.coins >= entry.price ? '' : 'disabled'}>${entry.price} G で買う</button></div>`).join('')}`);
+  open(state.inPalace ? 'オルタパレスの休憩所' : '野営地', `<p class="dialog-note">全員のHPとMPを回復できます。</p>
+    <div class="dialog-buttons"><button class="primary" type="button" data-rest>休む（無料）</button></div>`);
 }
 
-const elements={fire:'炎',water:'水・氷',wind:'風',earth:'土',light:'光・雷',dark:'闇'};
 function showBestiary(selection=0) {
   const current=monsterFamilies[selection] ?? monsterFamilies[0];
   const count=monsterFamilies.reduce((total,family)=>total+family.designs.length,0);
@@ -367,6 +386,7 @@ function begin(encounter) {
   commands = {};
   orderIndex = 0;
   picked = null;
+  browsingItems = false;
   resolving = false;
   announcements = [];
   $('combat').hidden = false;
@@ -389,13 +409,24 @@ function battleNotice(text) {
 }
 
 function renderFighters(side) {
-  const current = !resolving ? living(active.allies)[orderIndex]?.key : null;
-  $(side).innerHTML = active[side].map(person => `<article data-fighter="${person.key}"
-    class="fighter${person.hp === 0 ? ' dead' : ''}${current === person.key ? ' current' : ''}">
-    ${sprite(person.type,side)}
+  const current = !resolving ? living(active.allies)[orderIndex] : null;
+  const enemyTarget = side==='enemies' && current && picked && moves[picked].target.startsWith('enem');
+  $(side).innerHTML = active[side].map((person,index) => {
+    const marked=enemyTarget && person.hp>0;
+    const arrow=!marked ? '' : moves[picked].target==='enemy'
+      ? `<button type="button" class="target-arrow" data-enemy-target="${person.key}" aria-label="${person.name}（敵${index+1}）を狙う"></button>`
+      : '<span class="target-arrow target-mark" aria-hidden="true"></span>';
+    return `<article data-fighter="${person.key}"
+    class="fighter${person.hp === 0 ? ' dead' : ''}${current?.key === person.key ? ' current' : ''}">
+    <div class="fighter-art">${sprite(person.type,side)}${arrow}</div>
     <div class="label"><b>${person.name}</b>${meter(person.hp,person.maxHp)}
       <small>HP ${person.hp}/${person.maxHp}${side === 'allies' ? ' ・ MP ' + person.mp : ''}</small>
-    </div></article>`).join('');
+    </div></article>`;
+  }).join('');
+}
+
+function remainingItems(id) {
+  return active.items[id]-Object.values(commands).filter(command=>command.id===id).length;
 }
 
 function renderOrders() {
@@ -404,15 +435,31 @@ function renderOrders() {
   $('round').textContent = '第 ' + active.round + ' ラウンド';
   $('ordered').textContent = orderIndex + ' / ' + team.length;
   $('order-title').textContent = current ? current.name + 'の行動' : '行動を選びました';
-  $('commands').innerHTML = current ? actions(current, active).map(id => {
+  const available = current ? actions(current,active) : [];
+  const items = available.filter(id=>moves[id].item && remainingItems(id)>0);
+  const list = browsingItems ? items : available.filter(id=>!moves[id].item);
+  $('commands').innerHTML = list.map(id => {
     const move = moves[id];
     return `<button type="button" data-command="${id}" aria-pressed="${picked === id}" ${move.cost > current.mp ? 'disabled' : ''}>
-      ${move.name}${move.cost ? `<small>MP ${move.cost}</small>` : move.item ? `<small>残り ${active.items[move.item]}</small>` : ''}
+      ${move.item ? `<img src="${asset(move.sprite)}" width="30" height="30" alt="">` : ''}
+      ${move.name}${move.cost ? `<small>MP ${move.cost}</small>` : move.item ? `<small>残り ${remainingItems(id)}</small>` : ''}
     </button>`;
-  }).join('') : '';
-  $('targets').innerHTML = current && picked ? actionTargets(active, current, picked).map((target,index,all) =>
-    `<button type="button" data-target="${target.key}">${target.name}${all.filter(p => p.name === target.name).length > 1 ? ' ' + (index+1) : ''}</button>`).join('') : '';
-  if (!current && orderIndex) $('targets').innerHTML = '<button type="button" data-order-back>最後の指示を変更</button>';
+  }).join('')+(current && (items.length || browsingItems) ? `<button type="button" data-item-menu>${browsingItems?'技に戻る':'道具'}</button>` : '');
+  const detail=$('move-detail');
+  detail.hidden=!current || !picked || resolving;
+  detail.textContent=detail.hidden ? '' : moveDescription(picked);
+  const targets=$('targets');
+  targets.innerHTML=!current && orderIndex ? '<button type="button" data-order-back>最後の指示を変更</button>' : '';
+  if (!detail.hidden) {
+    const shape=moves[picked].target;
+    const candidates=actionTargets(active,current,picked);
+    if (!candidates.length) targets.textContent='今使える対象がいません。';
+    else if (shape==='enemy') targets.textContent='敵の頭上の矢印を選んでください。';
+    else if (['self','allies','enemies'].includes(shape)) {
+      targets.innerHTML='<button type="button" data-confirm-command>'+({self:'防御を指示',allies:'味方全員に使う',enemies:'敵全体に使う'}[shape])+'</button>';
+    } else targets.innerHTML=candidates.map(target=>
+      `<button type="button" data-target="${target.key}">${target.name}</button>`).join('');
+  }
   $('fight').disabled = orderIndex !== team.length || resolving;
   $('basic').disabled = resolving;
   $('retreat').disabled = resolving;
@@ -431,7 +478,9 @@ function commitCommand(id, target) {
   commands[member.key] = { id, target };
   orderIndex += 1;
   picked = null;
+  browsingItems = false;
   renderBattle();
+  ($('commands').querySelector('button:not(:disabled)') ?? $('fight')).focus({preventScroll:true});
 }
 
 function cue(person, motion, hit) {
@@ -471,7 +520,8 @@ async function round() {
     }
     for (const hit of event.hits) cue(hit.victim, hit.heal ? 'idle' : 'hit', hit);
     if (event.hits.length) {
-      battleNotice(event.hits.map(hit => hit.heal ? `${hit.victim.name}の${hit.field.toUpperCase()} +${hit.amount}`
+      battleNotice(event.hits.map(hit => hit.revived ? `${hit.victim.name}がHP ${hit.amount}で復活`
+        : hit.heal ? `${hit.victim.name}の${hit.field.toUpperCase()} +${hit.amount}`
         : `${hit.victim.name}に ${hit.amount} ダメージ${hit.weak ? '（弱点）' : ''}${hit.defeated ? '、撃破' : ''}`).join(' ・ '));
     }
     await wait(600);
@@ -487,6 +537,7 @@ async function round() {
     orderIndex = 0;
     commands = {};
     picked = null;
+    browsingItems = false;
     renderBattle();
   }
 }
@@ -538,23 +589,45 @@ function exitBattle(message) {
 $('orders').addEventListener('click', event => {
   const button = event.target.closest('button:not(:disabled)');
   if (!button || !active || resolving) return;
-  const { command, target, orderBack } = button.dataset;
+  const { command, target, orderBack, itemMenu, confirmCommand } = button.dataset;
   if (orderBack !== undefined) {
     orderIndex -= 1;
     delete commands[living(active.allies)[orderIndex].key];
     renderBattle();
   }
-  if (command) {
-    const shape = moves[command].target;
-    if (['self','allies','enemies'].includes(shape)) commitCommand(command);
-    else { picked = command; renderOrders(); }
+  if (itemMenu !== undefined) {
+    picked = null;
+    browsingItems = !browsingItems;
+    renderBattle();
+    $('commands').querySelector('[data-item-menu]')?.focus({preventScroll:true});
   }
-  if (target && picked) commitCommand(picked,target);
+  if (command) {
+    picked = command;
+    renderBattle();
+    ($('enemies').querySelector('[data-enemy-target]') ??
+      $('commands').querySelector(`[data-command="${command}"]`))?.focus({preventScroll:true});
+  }
+  if (picked && (target || confirmCommand !== undefined)) commitCommand(picked,target);
+});
+$('enemies').addEventListener('click',event=>{
+  if (!active || resolving || !picked || moves[picked].target!=='enemy') return;
+  const arrow=event.target.closest('[data-fighter]')?.querySelector('[data-enemy-target]');
+  if (arrow) commitCommand(picked,arrow.dataset.enemyTarget);
+});
+$('enemies').addEventListener('keydown',event=>{
+  if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
+  const arrows=[...$('enemies').querySelectorAll('[data-enemy-target]')];
+  const index=arrows.indexOf(event.target);
+  if (index<0) return;
+  event.preventDefault();
+  const direction=['ArrowRight','ArrowDown'].includes(event.key)?1:-1;
+  arrows[(index+direction+arrows.length)%arrows.length].focus({preventScroll:true});
 });
 $('basic').addEventListener('click', () => {
   for (const person of living(active.allies)) commands[person.key] = { id: 'strike' };
   orderIndex = living(active.allies).length;
   picked = null;
+  browsingItems = false;
   renderBattle();
 });
 $('fight').addEventListener('click', round);
@@ -600,6 +673,7 @@ document.querySelectorAll('[data-move]').forEach(button => button.addEventListen
   void moveBy(dx,dy);
 }));
 $('save').addEventListener('click', () => save(true));
+$('shop').addEventListener('click', () => { if (state.inPalace) showShop(); });
 $('formation').addEventListener('click', showFormation);
 $('inventory').addEventListener('click', () => showInventory());
 $('camp').addEventListener('click', async () => {
@@ -635,23 +709,24 @@ $('dialog-content').addEventListener('click', event => {
   if (data.roster && editParty(state,data.roster)) {
     save(); renderField(); showFormation();
   }
-  if (data.item) showInventory(data.item);
-  if (data.use && state.items[data.use] > 0) {
-    const member = state.members[data.member];
-    const field = data.use === 'herb' ? 'hp' : 'mp';
-    member[field] = Math.min(stats(data.member,member.level)[field],member[field]+moves[data.use].power);
-    state.items[data.use] -= 1;
+  if (data.item || data.inventory !== undefined) showInventory(data.item);
+  if (data.use && useFieldItem(state,data.use,data.member)) {
     void audio.play('heal');
-    save(); renderField(); showInventory();
-    fieldMessage(units[data.member].name + 'に' + shop[data.use].name + 'を使った。');
+    save(); renderField(); showInventory(undefined,shop[data.use].name+'を使いました。');
   }
   if (data.rest !== undefined) {
     rest(state); void audio.play('heal'); save(); renderField(); dialog.close(); fieldMessage('一行は休息し、HPとMPが全回復した。');
   }
-  if (data.buy && state.coins >= shop[data.buy].price) {
-    state.coins -= shop[data.buy].price;
-    state.items[data.buy] += 1;
-    save(); renderField(); showCamp();
+  if (data.goods) {
+    showShop(data.goods);
+    dialog.querySelector(`[data-goods="${data.goods}"]`).focus();
+  }
+  if (data.buy && buyItem(state,data.buy)) {
+    const item=shop[data.buy];
+    const scroll=dialog.scrollTop;
+    save(); renderField(); showShop(item.category,item.name+'を買いました。');
+    dialog.scrollTop=scroll;
+    dialog.querySelector(`[data-buy="${data.buy}"]:not(:disabled)`)?.focus({preventScroll:true});
   }
 });
 renderField();

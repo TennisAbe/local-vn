@@ -23,7 +23,7 @@
         <header class="palace-heading">
           <h2 id="palace-title" tabindex="-1">オルタパレス</h2>
           <p>遠征先を選ぶ</p>
-          <p id="expedition-progress"></p>
+          <div class="palace-tools"><p id="expedition-progress"></p><button id="shop" type="button" aria-haspopup="dialog">道具屋</button></div>
           <p id="palace-message" role="status" hidden></p>
         </header>
         <div id="stage-list" class="stage-list"></div>
@@ -73,6 +73,7 @@
         <div id="orders">
           <div class="section-heading"><h3 id="order-title"></h3><span id="ordered"></span></div>
           <div id="commands" class="commands"></div>
+          <div id="move-detail" class="move-detail" aria-live="polite" hidden></div>
           <div id="targets" class="targets"></div>
           <div class="confirm-row"><button id="basic" type="button">全員 通常攻撃</button><button id="fight" class="primary" type="button" disabled>戦う</button></div>
         </div>

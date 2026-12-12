@@ -2,6 +2,37 @@ import { wildUnits } from './bestiary.js';
 
 const technique = (name, cost, power, options = {}) => ({ name, cost, power, target: 'enemy', ...options });
 
+const supplies = [
+  ['herb', '星摘み草', 9, 'ally', 'hp', 26],
+  ['ether', '月のしずく', 14, 'ally', 'mp', 10],
+  ['salve', '泉守の軟膏', 22, 'ally', 'hp', 55],
+  ['crimson', '紅晶の霊薬', 48, 'ally', 'hp', 105],
+  ['dawnTonic', '暁光の秘薬', 90, 'ally', 'hp', 175],
+  ['elixir', '星冠の霊水', 160, 'ally', 'hp', Infinity],
+  ['dew', '水精の涙', 30, 'ally', 'mp', 22],
+  ['moon', '満月の霊水', 66, 'ally', 'mp', 46],
+  ['dusk', '宵星の蜜', 112, 'ally', 'mp', 82],
+  ['incense', '森風の香炉', 78, 'allies', 'hp', 42],
+  ['bell', '白鐘の音色', 102, 'allies', 'mp', 20],
+  ['feather', '燐火の羽根', 85, 'fallen', 'hp', .5],
+  ['emberJar', '熔火の壺', 44, 'enemy', 'fire', 60],
+  ['floodFlask', '氷潮の小瓶', 44, 'enemy', 'water', 60],
+  ['galePin', '翠風の羽根車', 44, 'enemy', 'wind', 60],
+  ['stoneSeal', '砂刻の石印', 44, 'enemy', 'earth', 60],
+  ['thunderBead', '雷環の琥珀', 44, 'enemy', 'light', 60],
+  ['shadeShard', '夜硝の欠片', 44, 'enemy', 'dark', 60],
+  ['sunburst', '白陽の円盤', 120, 'enemies', 'light', 42],
+  ['frostburst', '霜冠の氷珠', 120, 'enemies', 'water', 42],
+  ['ashburst', '灼灰の火弾', 120, 'enemies', 'fire', 42],
+  ['voidburst', '黒蝕の宝珠', 120, 'enemies', 'dark', 42],
+];
+
+export const shop = Object.fromEntries(supplies.map(([id, name, price, target, effect, power]) => {
+  const recovery = ['hp', 'mp'].includes(effect);
+  return [id, { name, price, target, power, sprite: 'item-' + id, category: recovery ? 'recovery' : 'attack',
+    ...(recovery ? { field: effect } : { element: effect, fixedDamage: true }) }];
+}));
+
 export const moves = {
   strike: technique('通常攻撃', 0, 5),
   guard: technique('防御', 0, 0, { target: 'self' }),
@@ -22,9 +53,24 @@ export const moves = {
   dust: technique('砂煙', 2, 8, { element: 'earth', target: 'enemies' }),
   poison: technique('棘飛ばし', 2, 11, { element: 'earth' }),
   wail: technique('残響', 4, 12, { element: 'dark', target: 'enemies' }),
-  herb: technique('星摘み草', 0, 26, { target: 'ally', item: 'herb' }),
-  ether: technique('月のしずく', 0, 10, { target: 'ally', item: 'ether' }),
+  ...Object.fromEntries(Object.entries(shop).map(([id, item]) => [id, technique(item.name, 0, item.power, { ...item, item: id })])),
 };
+
+export const elements = { fire:'炎', water:'水・氷', wind:'風', earth:'土', light:'光・雷', dark:'闇' };
+
+export function moveDescription(id) {
+  const move = moves[id];
+  if (id === 'guard') return '自分を守り、このラウンドに受けるダメージを半分以下に抑える。';
+  if (id === 'strike') return '敵1体に武器で攻撃する。MP消費なし。';
+  if (move.target === 'fallen') return '戦闘不能の味方1人を、最大HPの50%で復活させる。';
+  if (move.target.startsWith('all')) {
+    const target = move.target === 'allies' ? '味方全員' : '味方1人';
+    const amount = move.power === Infinity ? '全' : move.item ? move.power+' ' : move.power+'＋使用者のLv.×2 ';
+    return target+'の'+(move.field ?? 'hp').toUpperCase()+'を'+amount+'回復する。';
+  }
+  const target = move.target === 'enemies' ? '敵全体' : '敵1体';
+  return target+'に'+(elements[move.element] ?? '無')+'属性のダメージを与える。基本威力 '+move.power+'。';
+}
 
 const character = (name, sprite, hp, mp, atk, def, speed, skills, extra = {}) =>
   ({ name, sprite, hp, mp, atk, def, speed, skills, ...extra });
@@ -57,5 +103,3 @@ export const units = {
   warden: character('星蝕の番人', 'warden', 75, 19, 15, 8, 10, [[1, 'wail'], [4, 'shade']], { weak: 'light', wild: true }),
   ...wildUnits,
 };
-
-export const shop = { herb: { name: '星摘み草', price: 9 }, ether: { name: '月のしずく', price: 14 } };
