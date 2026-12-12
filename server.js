@@ -17,6 +17,7 @@ import { createBattle, createRng, resolveRound } from './rpg/battle.js';
 import { publicAreas, areaDefinition } from './rpg/areas.js';
 import { enemyDefinition, publicEnemies } from './rpg/enemies.js';
 import { advanceRun, createRun, settleRun } from './rpg/explore.js';
+import { grantLoot, publicInventory } from './rpg/loot.js';
 import { createRpgProgress } from './rpg/progress.js';
 import { publicSkillTree } from './rpg/skilltree.js';
 import { publicSkills, skillsFor } from './rpg/skills.js';
@@ -637,6 +638,7 @@ const server = createServer(async (req, res) => {
         progress: rpgProgress.all(), partyStats: rpgPartyStats(), enemies: publicEnemies(),
         areas: publicAreas(id => enemyDefinition(id)?.name), party: rpgProgress.party(),
         skillTree: publicSkillTree(), skills: publicSkills(),
+        inventory: publicInventory(rpgProgress.inventory()),
       });
     }
     if (path === '/api/rpg/skills/unlock' && req.method === 'POST') {
@@ -725,6 +727,7 @@ const server = createServer(async (req, res) => {
         ? data.commands : {};
       const events = resolveRound(entry.state, commands, entry.rng);
       let awards;
+      let loot;
       let returnedToBase = false;
       let runUpdate;
       if (entry.state.status !== 'ongoing') {
@@ -737,6 +740,8 @@ const server = createServer(async (req, res) => {
         if (entry.state.status === 'victory') {
           // 経験値はパーティ全員へ（仮置き。生存者のみ等の配分ルールは後続ステップで調整）。
           awards = rpgProgress.award(Object.fromEntries(partyUnits.map(u => [u.refId, entry.state.result.xpTotal])));
+          // 戦利品は勝利時のみ付与（ゴブリンの右耳＝討伐証明。loot.js）。
+          loot = grantLoot(rpgProgress, entry.state);
         }
         if (entry.state.status === 'defeat') {
           // 敗北時は拠点へ運ばれ、全回復して再出撃できる（設計メモの敗北の扱い）。
@@ -755,8 +760,9 @@ const server = createServer(async (req, res) => {
         }
         battles.delete(battleCommands[1]);
       }
-      return json(res, 200, { battle: entry.state, events, ...(awards && { awards }), returnedToBase,
-        ...(runUpdate && { run: runUpdate }) });
+      return json(res, 200, { battle: entry.state, events, ...(awards && { awards }),
+        ...(loot && { loot, inventory: publicInventory(rpgProgress.inventory()) }),
+        returnedToBase, ...(runUpdate && { run: runUpdate }) });
     }
     if (path === '/api/sessions') {
       if (req.method === 'GET') {

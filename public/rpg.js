@@ -963,6 +963,14 @@ async function showResult(data) {
         : `${unit.name} は 経験値 ${battle.result.xpTotal} を得た`;
       body.append(line);
     }
+    for (const item of data.loot ?? []) {
+      const total = data.inventory?.find(entry => entry.itemId === item.itemId)?.count;
+      const line = document.createElement('p');
+      line.textContent = `戦利品：${item.name} ×${item.count}`
+        + (total ? `（所持 計${total}）` : '');
+      body.append(line);
+      log(`戦利品 ${item.name} ×${item.count} を手に入れた`);
+    }
     const note = document.createElement('p');
     note.textContent = 'HPは回復していない。続けるか、拠点に戻って休むか選べる。';
     body.append(note);

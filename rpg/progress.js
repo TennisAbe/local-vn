@@ -68,6 +68,13 @@ export function createRpgProgress(db) {
     return row ? JSON.parse(row.data) : fallback;
   }
 
+  function inventory() {
+    const data = getState('inventory', {});
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+    return Object.fromEntries(Object.entries(data)
+      .filter(([, count]) => typeof count === 'number' && count > 0));
+  }
+
   return {
     get,
     all() {
@@ -139,6 +146,19 @@ export function createRpgProgress(db) {
     },
     setParty(ids) {
       putStateRow.run('party', JSON.stringify([...ids]));
+    },
+    // 戦利品の所持品 { itemId: count }（ステップ8）。モード全体の状態として
+    // rpg_state に保持する。inventory が無い既存セーブでは空として扱う。
+    inventory,
+    // 獲得した戦利品 [{ itemId, count }] を所持品へ累積し、更新後を返す。
+    addLoot(loot) {
+      const current = inventory();
+      for (const { itemId, count } of loot) {
+        if (typeof itemId !== 'string' || typeof count !== 'number' || count <= 0) continue;
+        current[itemId] = (current[itemId] ?? 0) + count;
+      }
+      putStateRow.run('inventory', JSON.stringify(current));
+      return current;
     },
     getState,
     setState(key, value) {
