@@ -1,5 +1,5 @@
 import { createAudio } from './audio.js';
-import { elements, moveDescription, moves, shop, units } from './data.js';
+import { elements, formationGroups, moveDescription, moves, shop, units } from './data.js';
 import { monsterFamilies } from './bestiary.js';
 import { columns, rows, finalBossId, floorAt, floorKey, stageAvailable, stageCleared, stageOrder, stages } from './dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, removeSymbol } from './encounters.js';
@@ -101,6 +101,7 @@ let browsingItems = false;
 let resolving = false;
 let encounterSummary;
 let announcements = [];
+let formationGroup = 'all';
 
 function save(explicit = false) {
   try {
@@ -203,20 +204,29 @@ function open(title, content) {
 }
 
 function showFormation() {
-  const roster = [...state.party, ...Object.keys(state.members).filter(id=>!state.party.includes(id))];
   const leader=fieldLeader(state);
-  open('パーティ編成', `<p class="dialog-note">編成中 ${state.party.length} / ${partyLimit} ・ マップ先頭 ${units[leader].name}</p>${roster.map(id => {
+  const groups = { all: { name: 'すべて' }, ...formationGroups, monsters: { name: '仲間の魔物' } };
+  const bench = Object.keys(state.members).filter(id=>!state.party.includes(id));
+  const filtered = formationGroup==='all' ? bench : bench.filter(id=>formationGroup==='monsters'
+    ? units[id].wild : groups[formationGroup].members.includes(id));
+  const row = id => {
     const member=state.members[id];
     const inParty = state.party.includes(id);
     const skills = learned(id, member.level).map(skill => moves[skill].name).join(' ・ ') || '通常攻撃';
     const xp = nextLevel(member.level);
     const disabled = inParty ? state.party.length === 1
       : state.party.length >= partyLimit || member.hp === 0;
-    return `<div class="dialog-line"><div><b>${units[id].name}</b> <small>Lv.${member.level} · ${xp ? `${member.xp}/${xp} EXP` : '最高レベル'}</small>
+    return `<div class="dialog-line formation-row"><div class="member-portrait">${sprite(id)}</div>
+      <div><b>${units[id].name}</b> <small>Lv.${member.level} · ${xp ? `${member.xp}/${xp} EXP` : '最高レベル'}</small>
       <p class="dialog-note">${skills}</p></div>
       <div class="formation-actions">${inParty && leader!=='mikado' && id!==leader ? `<button type="button" data-party-front="${id}">先頭にする</button>` : ''}
       <button type="button" data-roster="${id}" ${disabled ? 'disabled' : ''}>${inParty ? '外す' : '加える'}</button></div></div>`;
-  }).join('')}`);
+  };
+  open('パーティ編成', `<p class="dialog-note">編成中 ${state.party.length} / ${partyLimit} ・ マップ先頭 ${units[leader].name}</p>
+    <div aria-label="編成中">${state.party.map(row).join('')}</div>
+    <div class="formation-filter"><h3>控え</h3><label class="catalog-filter">所属 <select id="formation-group">
+    ${Object.entries(groups).map(([key,group])=>`<option value="${key}" ${formationGroup===key ? 'selected' : ''}>${group.name}</option>`).join('')}
+    </select></label></div><div aria-label="控え">${filtered.length ? filtered.map(row).join('') : '<p class="dialog-note">該当する控えはいません。</p>'}</div>`);
 }
 
 function itemRow(id, action = '') {
@@ -271,6 +281,11 @@ $('dialog-content').addEventListener('change',event=>{
   if (event.target.id==='monster-family') {
     showBestiary(Number(event.target.value));
     $('monster-family').focus();
+  }
+  if (event.target.id==='formation-group') {
+    formationGroup=event.target.value;
+    showFormation();
+    $('formation-group').focus();
   }
 });
 
@@ -559,17 +574,16 @@ function conclude() {
     open('野営地に戻った', '<p>一行は敗れ、所持金の一部を落としました。野営地で回復しました。</p><button class="primary" type="button" data-continue>探索に戻る</button>');
     return;
   }
-  const { xp, coins, growth, unlocks, offer } = encounterSummary;
+  const { xp, coins, growth, offer } = encounterSummary;
   const cleared=active.encounter.id===finalBossId(state.stage);
   const next=stages[stageOrder[stageOrder.indexOf(state.stage)+1]];
   const title=cleared ? 'ダンジョン踏破' : '勝利';
   const progress=cleared ? `<p>${next ? '新しい遠征先「'+next.name+'」が解放されました。' : '全'+stageOrder.length+'ステージの遠征を終えました。'}</p>` : '';
-  const unlocked = unlocks.length ? `<p>${unlocks.map(id => units[id].name).join('、')}が控えに加わった。</p>` : '';
   const offerButton = offer ? `<button type="button" data-recruit="${offer}">${units[offer].name}を仲間に迎える</button>` : '';
   open(title, `<p>経験値 +${xp} ・ ${coins} G 獲得</p>
     ${growth.map(({ id, level, skills }) => `<div class="growth">${units[id].name}が Lv.${level} になった。
       ${skills.length ? `<p>新しい技「${skills.map(skill => moves[skill].name).join('」「')}」を習得。</p>` : ''}</div>`).join('')}
-    ${unlocked}${progress}<div class="dialog-buttons">${offerButton}<button class="primary" type="button" data-continue>${cleared ? 'オルタパレスへ戻る' : '探索に戻る'}</button></div>`);
+    ${progress}<div class="dialog-buttons">${offerButton}<button class="primary" type="button" data-continue>${cleared ? 'オルタパレスへ戻る' : '探索に戻る'}</button></div>`);
 }
 
 function exitBattle(message) {

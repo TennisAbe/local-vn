@@ -1,4 +1,4 @@
-import { moves, officers, shop, units } from './data.js';
+import { moves, playable, shop, units } from './data.js';
 import { columns, rows, floorAt, stageAvailable, stageCleared, stages } from './dungeons.js';
 
 export const partyLimit = 4;
@@ -30,7 +30,7 @@ export function newGame() {
   Object.assign(items, { herb: 3, ether: 1 });
   const state = { version: 3, inPalace: true, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items,
     members: {}, party: ['mikado', 'homura', 'shuka', 'sui'], cleared: [], opened: [], wins: 0 };
-  for (const id of [...state.party, 'fuu', ...officers]) recruit(state, id);
+  for (const id of playable) recruit(state, id);
   return state;
 }
 
@@ -72,7 +72,7 @@ export function restore(json) {
       const count = state.items[id];
       return [id, Number.isSafeInteger(count) && count >= 0 ? count : 0];
     }));
-    for (const id of officers) recruit(state, id);
+    for (const id of playable) recruit(state, id);
     return state;
   } catch {
     return newGame();
@@ -267,11 +267,7 @@ export function finishBattle(state, battle) {
     member.mp += after.mp - before.mp;
     growth.push({ id, level: member.level, skills: learned(id, member.level).filter(skill => !known.includes(skill)) });
   }
-  const unlocks = [
-    ...(state.wins === 1 || encounter.id === 'tracks' ? ['rai', 'chika'].filter(id => recruit(state,id)) : []),
-    ...(encounter.id === 'moss' ? ['yuki', 'hikari', 'yami'].filter(id => recruit(state,id,2)) : []),
-  ];
-  return { outcome, xp: encounter.xp, coins: encounter.coins, growth, unlocks,
+  return { outcome, xp: encounter.xp, coins: encounter.coins, growth,
     offer: encounter.recruit && !Object.hasOwn(state.members, encounter.recruit) ? encounter.recruit : null };
 }
 

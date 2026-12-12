@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { moveDescription, moves, officers, shop, units } from './public/rpg/data.js';
+import { formationGroups, moveDescription, moves, officers, playable, shop, units } from './public/rpg/data.js';
 import { monsterFamilies, wildUnits } from './public/rpg/bestiary.js';
 import { audioSettings } from './public/rpg/audio.js';
 import { floorAt, stageAvailable, stageCleared, stageOrder, stages } from './public/rpg/dungeons.js';
@@ -117,6 +118,37 @@ test('副官8人を編成でき、既存の冒険には未加入の副官だけ�
       assert.equal(editParty(game, id), true);
     }
   }
+});
+
+test('登録キャラ42人を編成でき、旧セーブに未加入の控えだけを補う', () => {
+  const registered = JSON.parse(readFileSync(new URL('./data/portraits/characters.json',import.meta.url),'utf8'));
+  const byRef = entries => entries.map(({ref,name})=>[ref,name]).sort();
+  assert.equal(playable.length,42);
+  assert.deepEqual(byRef(playable.map(id=>({ref:units[id].sprite,name:units[id].name}))),byRef(registered));
+  assert.deepEqual(Object.values(formationGroups).flatMap(group=>group.members).sort(),[...playable].sort());
+  const game=newGame();
+  assert.deepEqual(Object.keys(game.members),playable);
+  for (const id of playable) {
+    assert(learned(id,7).every(skill=>Object.hasOwn(moves,skill)));
+    const state=restore(JSON.stringify(game));
+    if (!state.party.includes(id)) {
+      assert(editParty(state,'mikado'));
+      assert(editParty(state,id));
+    }
+    assert(startBattle(state,training).allies.some(member=>member.type===id));
+  }
+  game.coins=64;
+  const { hp,mp }=stats('yuki',6);
+  game.members.yuki={ hp,mp,level:6,xp:17 };
+  delete game.members.leviana;
+  delete game.members.aera;
+  const restored=restore(JSON.stringify(game));
+  assert.equal(restored.coins,64);
+  assert.equal(restored.members.yuki.level,6);
+  assert.equal(restored.members.yuki.xp,17);
+  assert.equal(restored.members.leviana.level,1);
+  assert.equal(restored.members.aera.level,1);
+  assert.deepEqual(restored.party,game.party);
 });
 
 test('勝利時に経験値を一度だけ加算し、レベルに応じた技を習得する', () => {

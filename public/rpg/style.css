@@ -147,6 +147,13 @@ dialog button{min-height:38px}
 .dialog-line small,.dialog-note{color:var(--muted)}
 .dialog-line>div{min-width:0}
 .formation-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:5px}
+.formation-row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center}
+.formation-row .member-portrait{height:45px}
+.formation-row .member-portrait .sprite{animation:none}
+.formation-row .dialog-note{font-size:12px}
+.formation-filter{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px}
+.formation-filter .catalog-filter select{max-width:clamp(150px,44vw,225px)}
+@media(max-width:430px){.formation-row{grid-template-columns:36px minmax(0,1fr) auto}.formation-row button{font-size:12px;padding:5px}}
 .dialog-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:5px}
 .growth{padding:8px 11px;border:1px solid #ba9a7157;border-radius:6px;background:#30283a;color:#f4d79f}
 .catalog-filter{display:flex;align-items:center;gap:10px;color:var(--muted)}
