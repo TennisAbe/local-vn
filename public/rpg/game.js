@@ -4,6 +4,7 @@ import { statusInfo } from './battle-master.js';
 import { monsterFamilies } from './bestiary.js';
 import { columns, rows, finalBossId, floorAt, floorKey, stageAvailable, stageCleared, stageOrder, stages } from './dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, removeSymbol } from './encounters.js';
+import { homuraScenes, playHomuraSkill, preloadHomuraEffects } from './homura-animation.js';
 import {
   actionTargets, actions, buyItem, commandIssue, commandOptions, editParty, enterDungeon, fieldItemTargets,
   fieldLeader, finishBattle, isGroup, learned, living, moveCost, moveToFront, nextLevel, partyLimit, recruit,
@@ -403,6 +404,7 @@ function walkTo(x,y) {
 
 function begin(encounter) {
   active = startBattle(state, encounter);
+  if (active.allies.some(person=>person.type==='homura')) preloadHomuraEffects();
   audio.track(encounter.boss ? 'boss' : 'battle');
   void audio.play('encounter');
   encounterSummary = null;
@@ -445,7 +447,8 @@ function renderFighters(side) {
     class="fighter${person.hp === 0 ? ' dead' : ''}${current?.key === person.key ? ' current' : ''}">
     <div class="fighter-art">${sprite(person.type,side)}${arrow}</div>
     <div class="label"><b>${person.name}</b>${meter(person.hp,person.maxHp)}
-      <small>HP ${person.hp}/${person.maxHp}${side === 'allies' ? ' ・ MP ' + person.mp : ''}</small>
+      <small><span data-hp="${person.hp}">HP ${person.hp}/${person.maxHp}</span>${side === 'allies'
+        ? ` ・ <span data-mp="${person.mp}">MP ${person.mp}</span>` : ''}</small>
       ${person.statuses.size ? `<div class="statuses">${[...person.statuses.values()].map(entry=>
         `<span data-status="${entry.id}" data-category="${statusInfo[entry.id].category}" title="${statusInfo[entry.id].description}">
           ${statusInfo[entry.id].name}${entry.element?'（'+elements[entry.element]+'）':''}${entry.stacks>1?' ×'+entry.stacks:''}・${entry.remaining}</span>`).join('')}</div>` : ''}
@@ -551,6 +554,69 @@ function hitText(hit) {
     +(hit.weak?'（弱点）':'')+(hit.defeated?'、撃破':'');
 }
 
+function changeDisplayedVital(person,field,amount) {
+  const fighter = $(person.side).querySelector(`[data-fighter="${person.key}"]`);
+  const label = fighter?.querySelector(`[data-${field}]`);
+  if (!label) return;
+  const isHp = field==='hp';
+  const maximum = isHp ? person.maxHp : person.maxMp;
+  const value = Math.max(0,Math.min(maximum,Number(label.dataset[field])+amount));
+  label.dataset[field] = value;
+  label.textContent = isHp ? `HP ${value}/${maximum}` : `MP ${value}`;
+  if (isHp) {
+    fighter.querySelector('.gauge i').style.width = 100*value/maximum+'%';
+    fighter.classList.toggle('dead',value===0);
+  }
+}
+
+function showHomuraHits(hits) {
+  for (const hit of hits) {
+    if (!hit.miss) changeDisplayedVital(hit.victim,hit.field ?? 'hp',hit.heal ? hit.amount : -hit.amount);
+    cue(hit.victim,hit.heal || hit.miss ? 'idle' : 'hit',hit);
+  }
+  battleNotice(hits.map(hitText).join(' ・ '));
+}
+
+function showHomuraStatuses(effects) {
+  const labels = new Map();
+  for (const {victim,entry} of effects) {
+    if (!labels.has(victim)) labels.set(victim,[]);
+    labels.get(victim).push(statusInfo[entry.id].name);
+  }
+  for (const [victim,names] of labels) {
+    const badge = document.createElement('span');
+    badge.className = 'skill-status';
+    badge.textContent = names.join(' ・ ');
+    $(victim.side).querySelector(`[data-fighter="${victim.key}"]`)?.append(badge);
+  }
+}
+
+async function showBasicAction(event) {
+  if (event.move === moves.guard) void audio.play('guard');
+  else if (event.move) {
+    cue(event.person,'attack');
+    if (!event.hits[0]?.heal) void audio.play(event.move.type==='physical' ? 'slash' : 'cast');
+  }
+  await wait(150);
+  if (event.hits.length) {
+    const last=Math.max(...event.hits.map(hit=>hit.index ?? 0));
+    for (let i=0;i<=last;i++) {
+      const group=event.hits.filter(hit=>(hit.index ?? 0)===i);
+      if (group.some(hit=>!hit.miss)) void audio.play(group.every(hit=>hit.heal) ? 'heal' : group.some(hit=>hit.weak) ? 'weak' : 'hit');
+      for (const hit of group) cue(hit.victim,hit.heal||hit.miss?'idle':'hit',hit);
+      battleNotice(group.map(hitText).join(' ・ '));
+      if (i<last) await wait(120);
+    }
+  }
+  if (event.hits.length && (event.messages.length || event.after.length)) await wait(150);
+  if (event.messages.length) {
+    battleNotice(event.messages.join(' ・ '));
+    if (event.after.length) await wait(150);
+  }
+  if (event.after.length) battleNotice(event.after.join(' ・ '));
+  await wait(600);
+}
+
 async function round() {
   if (!active || resolving || orderIndex !== living(active.allies).length) return;
   resolving = true;
@@ -559,29 +625,13 @@ async function round() {
     const event = takeAction(active, turn);
     if (!event) continue;
     battleNotice(event.text);
-    if (event.move === moves.guard) void audio.play('guard');
-    else if (event.move) {
-      cue(event.person,'attack');
-      if (!event.hits[0]?.heal) void audio.play(event.move.type==='physical' ? 'slash' : 'cast');
-    }
-    await wait(150);
-    if (event.hits.length) {
-      const last=Math.max(...event.hits.map(hit=>hit.index ?? 0));
-      for (let i=0;i<=last;i++) {
-        const group=event.hits.filter(hit=>(hit.index ?? 0)===i);
-        if (group.some(hit=>!hit.miss)) void audio.play(group.every(hit=>hit.heal) ? 'heal' : group.some(hit=>hit.weak) ? 'weak' : 'hit');
-        for (const hit of group) cue(hit.victim,hit.heal||hit.miss?'idle':'hit',hit);
-        battleNotice(group.map(hitText).join(' ・ '));
-        if (i<last) await wait(120);
-      }
-    }
-    if (event.hits.length && (event.messages.length || event.after.length)) await wait(150);
-    if (event.messages.length) {
-      battleNotice(event.messages.join(' ・ '));
-      if (event.after.length) await wait(150);
-    }
-    if (event.after.length) battleNotice(event.after.join(' ・ '));
-    await wait(600);
+    if (event.person.type==='homura' && homuraScenes[event.move?.id]) {
+      if (event.spent) changeDisplayedVital(event.person,'mp',-event.spent);
+      await playHomuraSkill(document.querySelector('.arena'),event,{
+        audio,showHits:showHomuraHits,showStatuses:showHomuraStatuses,notice:battleNotice,
+      });
+      if (event.after.length) battleNotice(event.after.join(' ・ '));
+    } else await showBasicAction(event);
     renderFighters('allies');
     renderFighters('enemies');
     if (result(active)) break;

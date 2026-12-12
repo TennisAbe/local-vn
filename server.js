@@ -21,6 +21,7 @@ import { loadWorldLore } from './world-lore.js';
 import { createWorldAssets, loadPortraitPrompts, newCharacterNames } from './world-assets.js';
 import { shop as battleShop, units as battleUnits } from './public/rpg/data.js';
 import { audioFiles } from './public/rpg/audio.js';
+import { homuraEffectAssets } from './public/rpg/homura-effects.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const host = process.env.HOST || '127.0.0.1';
@@ -415,11 +416,12 @@ const files = new Map([
   ['/rpg', ['rpg/index.html', 'text/html; charset=utf-8']],
   ['/rpg/', ['rpg/index.html', 'text/html; charset=utf-8']],
   ['/rpg/style.css', ['rpg/style.css', 'text/css; charset=utf-8']],
-  ...['game', 'data', 'rules', 'world', 'bestiary', 'dungeons', 'encounters', 'audio', 'battle-master', 'combat', 'combat-status'].map(name =>
+  ...['game', 'data', 'rules', 'world', 'bestiary', 'dungeons', 'encounters', 'audio', 'battle-master', 'combat',
+    'combat-status', 'homura-animation', 'homura-effects'].map(name =>
     ['/rpg/' + name + '.js', ['rpg/' + name + '.js', 'text/javascript; charset=utf-8']]),
   ...audioFiles.map(name => ['/rpg/audio/' + name,
     ['rpg/audio/' + name, name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav']]),
-  ...['arena', ...battleAssets, ...Object.values(battleShop).map(item => item.sprite)].map(name =>
+  ...['arena', ...battleAssets, ...homuraEffectAssets, ...Object.values(battleShop).map(item => item.sprite)].map(name =>
     ['/rpg/assets/' + name + '.webp', ['rpg/assets/' + name + '.webp', 'image/webp']]),
   ['/character-editor.js', ['character-editor.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],

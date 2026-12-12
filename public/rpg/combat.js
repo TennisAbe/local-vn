@@ -228,6 +228,7 @@ function effectRecipients(battle,person,scope,targets) {
 
 function applyEffects(battle,person,id,move,targets,landed,option,rng) {
   const messages=[];
+  const statusEffects=[];
   const hadCopy=hasStatus(person,S.copied);
   for (const [op,status,scope,chance,turns,limit] of move.effects ?? []) {
     for (const victim of effectRecipients(battle,person,scope,targets)) {
@@ -247,10 +248,14 @@ function applyEffects(battle,person,id,move,targets,landed,option,rng) {
       if (status===S.copied) options.move=battle.lastEnemySkill;
       if (status===S.contract) options.skill=option;
       const applied=addStatus(battle,victim,status,person,turns,options);
-      if (applied) messages.push(victim.name+'に'+applied+(id===contract?'（'+moves[option].name+'）':''));
+      if (applied) {
+        messages.push(victim.name+'に'+applied+(id===contract?'（'+moves[option].name+'）':''));
+        const entry=victim.statuses.get(statusKey(status,options.element));
+        if (entry) statusEffects.push({victim,entry:{...entry}});
+      }
     }
   }
-  return messages;
+  return {messages,statusEffects};
 }
 
 function summonGolem(battle,person,id,messages) {
@@ -295,7 +300,8 @@ function execute(battle,{person,command},rng) {
   if ([armor,contract].includes(id) && !commandOptions(battle,id,chosen?.key).some(([value])=>value===command.option)) {
     return fail('指定条件を満たさない');
   }
-  person.mp-=moveCost(person,id);
+  const spent=moveCost(person,id);
+  person.mp-=spent;
   if (move.item) battle.items[move.item]-=1;
   if (id==='guard') {
     person.guarding=true;
@@ -333,9 +339,11 @@ function execute(battle,{person,command},rng) {
       hits.push(restoreVital(victim,'hp',move.power+person.level*2));
     }
   }
-  messages.push(...applyEffects(battle,person,id,move,recipients,landed,command.option,rng));
+  const effects=applyEffects(battle,person,id,move,recipients,landed,command.option,rng);
+  messages.push(...effects.messages);
   summonGolem(battle,person,id,messages);
-  return {person,move,text:person.name+(forced?'は'+forced+'で':'の')+'「'+move.name+'」。',hits,messages};
+  return {person,move,text:person.name+(forced?'は'+forced+'で':'の')+'「'+move.name+'」。',
+    hits,messages,recipients,spent,statusEffects:effects.statusEffects};
 }
 
 export function takeAction(battle,turn,rng=Math.random) {

@@ -1,5 +1,6 @@
 const music = ['forest', 'ruins', 'battle', 'boss'];
-const effects = ['slash', 'cast', 'hit', 'weak', 'guard', 'heal', 'encounter', 'steps', 'treasure', 'victory', 'defeat'];
+const effects = ['slash', 'cast', 'hit', 'weak', 'guard', 'heal', 'encounter', 'steps', 'treasure', 'victory', 'defeat',
+  'homura-charge', 'homura-flare', 'homura-impact', 'homura-chain', 'homura-ward', 'homura-dragon'];
 const files = new Map([
   ...music.map(name => [name, name + '.mp3']),
   ...effects.map(name => [name, name + '.wav']),
@@ -39,12 +40,15 @@ export function createAudio() {
   let version = 0;
   let unlocked = false;
   let pending;
+  let effectsOnly = false;
   const buffers = new Map();
+
+  const musicLevel = () => effectsOnly || settings.muted ? 0 : settings.music / 100;
 
   function mix() {
     if (!context) return;
     const now = context.currentTime;
-    musicBus.gain.setTargetAtTime(settings.muted ? 0 : settings.music / 100, now, .03);
+    musicBus.gain.setTargetAtTime(musicLevel(), now, .03);
     effectBus.gain.setTargetAtTime(settings.muted ? 0 : settings.effects / 100, now, .03);
   }
 
@@ -118,7 +122,7 @@ export function createAudio() {
         context = new Audio();
         musicBus = context.createGain();
         effectBus = context.createGain();
-        musicBus.gain.value = settings.muted ? 0 : settings.music / 100;
+        musicBus.gain.value = musicLevel();
         effectBus.gain.value = settings.muted ? 0 : settings.effects / 100;
         const output = context.createDynamicsCompressor();
         output.threshold.value = -12;
@@ -150,6 +154,10 @@ export function createAudio() {
     unlock,
     visibility,
     settings: () => ({ ...settings }),
+    effectsOnly(value) {
+      effectsOnly = value;
+      mix();
+    },
     update(values) {
       settings.music = volume(values.music, settings.music);
       settings.effects = volume(values.effects, settings.effects);

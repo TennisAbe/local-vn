@@ -4,6 +4,7 @@ import { masterMoves,masterProfiles,statusInfo } from './public/rpg/battle-maste
 import { moves,playable,stats,units } from './public/rpg/data.js';
 import { actionTargets,baseDamage,commandIssue,commandOptions,learned,moveCost,resolveMove,startBattle,takeAction,turnQueue } from './public/rpg/combat.js';
 import { S,addStatus,clearStatus,effectiveStat,hasStatus,removeStatuses,statusChance } from './public/rpg/combat-status.js';
+import { homuraFrameRate,homuraScenes } from './public/rpg/homura-animation.js';
 import { newGame,restore } from './public/rpg/rules.js';
 
 const fixed=()=>.5;
@@ -17,6 +18,40 @@ function scenario(ids,level=100,foes=['warden','golem'],foeLevel=99,flags={}) {
   return startBattle(game,{foes,level:foeLevel,...flags});
 }
 const use=(battle,person,id,target,option,rng=fixed)=>takeAction(battle,{person,command:{id,target,option}},rng);
+
+test('ホムラの全15技で資料の尺・命中・補助効果の時刻を使用する',()=>{
+  const skills=learned('homura',100).sort();
+  assert.deepEqual(Object.keys(homuraScenes),skills);
+  assert.equal(homuraFrameRate,24);
+  const timing=[
+    [4000,1000,3350,[2000],0], [8000,1350,7350,[4170],0], [4000,1000,3350,[2000],0],
+    [8000,1350,7350,[4170],0], [6000,1350,5350,[1350,5000],0], [4000,1000,3350,[2000],0],
+    [4000,550,3350,[1770],0], [6000,1350,5350,[],1700], [6000,1350,5350,[3170],0],
+    [6000,1350,5350,[3170],0], [4000,1000,3350,[],1350], [4000,1000,3350,[],1350],
+    [4000,1000,3350,[],1350], [6000,1350,5350,[3170],0], [8000,1350,7350,[4170],0],
+  ];
+  assert.deepEqual(skills.map(id=>{
+    const {duration,release,fade,hits,effect}=homuraScenes[id];
+    assert.equal(hits.length,moves[id].hits);
+    return [duration,release,fade,hits,effect];
+  }),timing);
+});
+
+test('ホムラの補助技は対象と付与に成功した状態だけを演出へ渡す',()=>{
+  const b=scenario(['homura','shuka'],100,undefined,99,{boss:true});
+  const [homura]=b.allies;
+  const [boss,foe]=b.enemies;
+  const field=use(b,homura,'C000129-08',boss.key,undefined,()=>.78);
+  assert.deepEqual(field.recipients,[boss,foe]);
+  assert.deepEqual(field.hits,[]);
+  assert.deepEqual(field.statusEffects,[]);
+  const bind=use(b,homura,'C000129-12',boss.key,undefined,()=>.01);
+  assert.deepEqual(bind.hits,[]);
+  assert.deepEqual(bind.statusEffects.map(({victim,entry})=>[victim,entry.id]),[[boss,S.bind]]);
+  const bridge=use(b,homura,'C000129-13');
+  assert.deepEqual(bridge.hits,[]);
+  assert.deepEqual(bridge.statusEffects.map(({victim})=>victim),b.allies);
+});
 
 test('マスタの42人630技、48状態と習得Lv・成長値を網羅する',()=>{
   assert.equal(Object.keys(masterMoves).length,630);
