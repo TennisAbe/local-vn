@@ -415,7 +415,7 @@ const files = new Map([
   ['/rpg', ['rpg/index.html', 'text/html; charset=utf-8']],
   ['/rpg/', ['rpg/index.html', 'text/html; charset=utf-8']],
   ['/rpg/style.css', ['rpg/style.css', 'text/css; charset=utf-8']],
-  ...['game', 'data', 'rules', 'world', 'bestiary', 'dungeons', 'encounters', 'audio'].map(name =>
+  ...['game', 'data', 'rules', 'world', 'bestiary', 'dungeons', 'encounters', 'audio', 'battle-master', 'combat', 'combat-status'].map(name =>
     ['/rpg/' + name + '.js', ['rpg/' + name + '.js', 'text/javascript; charset=utf-8']]),
   ...audioFiles.map(name => ['/rpg/audio/' + name,
     ['rpg/audio/' + name, name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav']]),

@@ -42,7 +42,7 @@ test('回復・復活・属性攻撃の道具が対象に効果を与え、使�
   state.members.mikado.hp = 1;
   state.members.homura.hp = 0;
   assert.equal(useFieldItem(state,'incense'),true);
-  assert.equal(state.members.mikado.hp,41);
+  assert.equal(state.members.mikado.hp,43);
   assert.equal(state.members.homura.hp,0);
   assert.equal(state.items.incense,0);
   assert.equal(useFieldItem(state,'emberJar','mikado'),false);
@@ -50,18 +50,18 @@ test('回復・復活・属性攻撃の道具が対象に効果を与え、使�
   const [mikado,homura]=battle.allies;
   assert.deepEqual(actionTargets(battle,mikado,'feather'),[homura]);
   assert.equal(takeAction(battle,{person:mikado,command:{id:'feather',target:homura.key}},fixed).hits[0].revived,true);
-  assert.equal(homura.hp,18);
+  assert.equal(homura.hp,220);
   assert.equal(battle.items.feather,0);
   const enemy = battle.enemies[0];
   const attack = takeAction(battle,{person:mikado,command:{id:'emberJar',target:enemy.key}},fixed);
   assert.equal(attack.hits[0].victim,enemy);
-  assert.equal(attack.hits[0].amount,84);
+  assert.equal(attack.hits[0].amount,120);
   assert.equal(battle.items.emberJar,0);
-  assert.equal(takeAction(battle,{person:mikado,command:{id:'bell'}},fixed),null);
+  assert.equal(takeAction(battle,{person:mikado,command:{id:'bell'}},fixed).hits.length,0);
   assert.equal(battle.items.bell,1);
   homura.mp = 0;
   const restoreMp=takeAction(battle,{person:mikado,command:{id:'bell'}},fixed);
-  assert.deepEqual(restoreMp.hits.map(hit=>[hit.victim.key,hit.field,hit.amount]),[['homura','mp',12]]);
+  assert.deepEqual(restoreMp.hits.map(hit=>[hit.victim.key,hit.field,hit.amount]),[['homura','mp',20]]);
   assert.equal(battle.items.bell,0);
 });
 
@@ -153,13 +153,16 @@ test('登録キャラ42人を編成でき、旧セーブに未加入の控えだ
 
 test('勝利時に経験値を一度だけ加算し、レベルに応じた技を習得する', () => {
   const game = newGame();
+  game.members.homura.level=4;
+  game.members.homura.xp=70;
+  Object.assign(game.members.homura,{hp:stats('homura',4).hp,mp:stats('homura',4).mp});
   const battle = startBattle(game, training);
-  assert.deepEqual(learned('homura', 1), []);
+  assert.deepEqual(learned('homura', 1), ['C000129-01']);
   for (const enemy of battle.enemies) enemy.hp = 0;
   const victory = finishBattle(game, battle);
-  assert.deepEqual(victory.growth.find(member => member.id === 'homura'), { id: 'homura', level: 2, skills: ['ember'] });
+  assert.deepEqual(victory.growth.find(member => member.id === 'homura'), { id: 'homura', level: 5, skills: ['C000129-03'] });
   assert.equal(victory.offer, 'fox');
-  assert.equal(game.members.homura.hp, stats('homura', 2).hp);
+  assert.equal(game.members.homura.hp, stats('homura', 5).hp);
   assert.equal(game.wins, 1);
   assert.deepEqual(game.cleared, []);
   assert.equal(finishBattle(game, battle), null);
@@ -172,7 +175,7 @@ test('素早い敵より先に防御でき、技はMPを消費し、倒れた対
   game.members.homura.level = 2;
   const battle = startBattle(game, training);
   const [mikado, homura] = battle.allies;
-  const commands = { mikado: { id: 'guard' }, homura: { id: 'ember', target: 'foe-0' } };
+  const commands = { mikado: { id: 'guard' }, homura: { id: 'C000129-01', target: 'foe-0' } };
   const queue = turnQueue(battle, commands, fixed);
   assert.equal(queue[0].person, mikado);
   takeAction(battle, queue[0], fixed);
@@ -181,7 +184,7 @@ test('素早い敵より先に防御でき、技はMPを消費し、倒れた対
   battle.enemies[0].hp = 0;
   const event = takeAction(battle, queue.find(turn => turn.person === homura), fixed);
   assert.equal(event.hits[0].victim.key, 'foe-1');
-  assert.equal(homura.mp, before - 4);
+  assert.equal(homura.mp, before - 38);
   assert.equal(living(battle.enemies).some(foe => foe.key === 'foe-0'), false);
 });
 
@@ -291,7 +294,7 @@ test('旧セーブの進行を引き継ぎ、旧版のボス撃破と宝箱を�
   game.opened=['wood'];
   game.members.homura.level=4;
   const restored=restore(JSON.stringify(game));
-  assert.equal(restored.version,3);
+  assert.equal(restored.version,4);
   assert.equal(restored.inPalace,true);
   assert.equal(restored.stage,'ruin');
   assert.equal(restored.floor,1);

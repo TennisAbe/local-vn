@@ -1,21 +1,12 @@
-import { moves, playable, shop, units } from './data.js';
+import { levelLimit, playable, shop, stats, units } from './data.js';
+import { learned, partyLimit, result } from './combat.js';
+export { stats };
+export { actions, actionTargets, commandIssue, commandOptions, isGroup, learned, living, moveCost, resolveMove,
+  result, startBattle, takeAction, turnQueue } from './combat.js';
 import { columns, rows, floorAt, stageAvailable, stageCleared, stages } from './dungeons.js';
 
-export const partyLimit = 4;
+export { partyLimit };
 export const saveKey = 'noctalith:rpg:v1';
-const levelLimit = 40;
-
-export function stats(id, level) {
-  const { hp, mp, atk, def, speed } = units[id];
-  const growth = level - 1;
-  return { hp: hp + growth * 6, mp: mp + growth * 3, atk: atk + growth * 2,
-    def: def + growth, speed: speed + growth };
-}
-
-export function learned(id, level) {
-  return units[id].skills.filter(([at]) => at <= level).map(([, skill]) => skill);
-}
-
 export const nextLevel = level => level >= levelLimit ? 0 : 28 + (level - 1) * 23;
 
 export function recruit(state, id, level = 1) {
@@ -28,7 +19,7 @@ export function recruit(state, id, level = 1) {
 export function newGame() {
   const items = Object.fromEntries(Object.keys(shop).map(id => [id, 0]));
   Object.assign(items, { herb: 3, ether: 1 });
-  const state = { version: 3, inPalace: true, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items,
+  const state = { version: 4, inPalace: true, stage: 'wood', floor: 1, x: 4, y: 12, coins: 15, items,
     members: {}, party: ['mikado', 'homura', 'shuka', 'sui'], cleared: [], opened: [], wins: 0 };
   for (const id of playable) recruit(state, id);
   return state;
@@ -49,7 +40,9 @@ export function restore(json) {
       if (Array.isArray(state.cleared) && (state.stage === 'ruin' || state.cleared.includes('eclipse'))
           && !state.cleared.includes('moss')) state.cleared.push('moss');
     }
-    if (state?.version !== 3 || typeof state.inPalace !== 'boolean' || !Object.hasOwn(stages, state.stage)
+    const legacy = state?.version === 3;
+    if (legacy) state.version = 4;
+    if (state?.version !== 4 || typeof state.inPalace !== 'boolean' || !Object.hasOwn(stages, state.stage)
         || !Number.isInteger(state.floor) || state.floor < 1 || state.floor > stages[state.stage].floors.length
         || !Number.isInteger(state.x) || state.x < 1 || state.x >= columns-1
         || !Number.isInteger(state.y) || state.y < 1 || state.y >= rows-1
@@ -65,6 +58,13 @@ export function restore(json) {
           || member.level < 1 || member.level > levelLimit || !Number.isSafeInteger(member.xp) || member.xp < 0
           || !Number.isInteger(member.hp) || !Number.isInteger(member.mp)) return newGame();
       const max = stats(id, member.level);
+      if (legacy) {
+        const unit=units[id];
+        const hp=(unit.legacyHp ?? unit.hp)+(member.level-1)*6;
+        const mp=(unit.legacyMp ?? unit.mp)+(member.level-1)*3;
+        member.hp=member.hp>0 ? Math.max(1,Math.round(max.hp*member.hp/hp)) : 0;
+        member.mp=Math.round(max.mp*member.mp/mp);
+      }
       member.hp = Math.max(0, Math.min(member.hp, max.hp));
       member.mp = Math.max(0, Math.min(member.mp, max.mp));
     }
@@ -149,97 +149,14 @@ export function moveToFront(state, id) {
   return true;
 }
 
-function actor(type, key, side, level, current) {
-  const maximum = stats(type, level);
-  return { type, key, side, level, hp: current?.hp ?? maximum.hp, mp: current?.mp ?? maximum.mp,
-    maxHp: maximum.hp, maxMp: maximum.mp, atk: maximum.atk, def: maximum.def, speed: maximum.speed,
-    guarding: false, name: units[type].name };
-}
-
-export function startBattle(state, encounter) {
-  if (state.party.length < 1 || state.party.length > partyLimit || encounter.foes.length < 1 || encounter.foes.length > partyLimit) {
-    throw new RangeError('戦闘パーティは1〜4人です。');
-  }
-  return { encounter, round: 1, items: { ...state.items },
-    allies: state.party.map(id => actor(id, id, 'allies', state.members[id].level, state.members[id])),
-    enemies: encounter.foes.map((id, i) => actor(id, 'foe-' + i, 'enemies', encounter.level ?? 1)) };
-}
-
-export const living = team => team.filter(member => member.hp > 0);
-export const result = battle => !living(battle.allies).length ? 'loss' : !living(battle.enemies).length ? 'win' : null;
-
-export function actions(person, battle) {
-  return ['strike', ...learned(person.type, person.level), 'guard',
-    ...Object.keys(shop).filter(id => battle.items[id] > 0 && person.side === 'allies')];
-}
-
-export function actionTargets(battle, source, id) {
-  const move = moves[id];
-  const opposing = source.side === 'allies' ? 'enemies' : 'allies';
-  if (move.target === 'self') return [source];
-  if (move.field) {
-    const max = move.field === 'hp' ? 'maxHp' : 'maxMp';
-    return battle[source.side].filter(person => recoveryAmount(move,person,person[max]) > 0);
-  }
-  return living(battle[move.target.startsWith('all') ? source.side : opposing]);
-}
-
-function enemyCommand(battle, person, rng) {
-  const skills = learned(person.type,person.level).filter(id => moves[id].cost <= person.mp && !moves[id].target.startsWith('all'));
-  const id = skills.length && rng() < .27 ? skills[Math.floor(rng()*skills.length)] : 'strike';
-  const targets = actionTargets(battle, person, id);
-  return { id, target: targets[Math.floor(rng() * targets.length)]?.key };
-}
-
-export function turnQueue(battle, commands, rng = Math.random) {
-  const allies = living(battle.allies).map(person => ({ person, command: commands[person.key] ?? { id: 'strike' } }));
-  const enemies = living(battle.enemies).map(person => ({ person, command: enemyCommand(battle, person, rng) }));
-  for (const person of [...battle.allies, ...battle.enemies]) person.guarding = false;
-  return [...allies, ...enemies].sort((a, b) =>
-    Number(b.command.id === 'guard') - Number(a.command.id === 'guard') || b.person.speed - a.person.speed);
-}
-
-export function takeAction(battle, { person, command }, rng = Math.random) {
-  if (person.hp <= 0 || result(battle)) return null;
-  let { id, target } = command;
-  if (!actions(person, battle).includes(id) || moves[id].cost > person.mp) id = 'strike';
-  const move = moves[id];
-  const targets = actionTargets(battle, person, id);
-  const recipients = ['allies','enemies'].includes(move.target) ? targets
-    : [targets.find(candidate => candidate.key === target) ?? targets[0]].filter(Boolean);
-  if (!recipients.length) return null;
-  person.mp -= move.cost;
-  if (move.item) battle.items[move.item] -= 1;
-  if (id === 'guard') {
-    person.guarding = true;
-    return { person, move, hits: [], text: person.name + 'は身を守った。' };
-  }
-  const heal = Boolean(move.field || move.target.startsWith('all'));
-  const hits = recipients.map(victim => {
-    if (heal) {
-      const field = move.field ?? 'hp';
-      const max = field === 'mp' ? victim.maxMp : victim.maxHp;
-      const amount = recoveryAmount(move,victim,max,move.item ? 0 : person.level);
-      victim[field] += amount;
-      return { victim, amount, heal: true, field, revived: move.target === 'fallen' };
-    }
-    const weak = Boolean(move.element && move.element === units[victim.type].weak);
-    const base = move.fixedDamage ? move.power : person.atk+move.power-Math.floor(victim.def*.58);
-    const spread = move.fixedDamage ? 0 : rng()*4-2;
-    const power = base*(weak ? 1.4 : 1)+spread;
-    const amount = Math.min(victim.hp, Math.max(1, Math.floor(power*(victim.guarding ? .46 : 1))));
-    victim.hp -= amount;
-    return { victim, amount, weak, defeated: victim.hp === 0 };
-  });
-  return { person, move, hits, text: person.name + 'の「' + move.name + '」。' };
-}
-
 export function finishBattle(state, battle) {
   const outcome = result(battle);
   if (!outcome || battle.finished) return null;
   battle.finished = true;
   state.items = { ...battle.items };
   for (const { type, hp, mp } of battle.allies) Object.assign(state.members[type], { hp, mp });
+  for (const person of [...battle.allies,...battle.enemies]) person.statuses.clear();
+  battle.summons.length=0;
   if (outcome === 'loss') {
     state.coins = Math.floor(state.coins * .75);
     [state.x, state.y] = floorAt(state).camp;

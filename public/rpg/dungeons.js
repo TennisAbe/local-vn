@@ -119,6 +119,7 @@ const expeditions = [
 ];
 
 const families = new Map(monsterFamilies.map(({key,designs})=>[key,designs]));
+const expeditionLevel = level => level<=7 ? level : 7+Math.round((level-7)*3.3);
 const rank = id => Number(id.slice(-2));
 function habitat(species) {
   return species.split(' ').flatMap(entry=>{
@@ -163,7 +164,8 @@ function expeditionFloors(id, recommended, species, names, bossName, foes, order
   });
 }
 
-expeditions.forEach(([id,name,level,theme,description,species,names,boss,foes],i)=>{
+expeditions.forEach(([id,name,oldLevel,theme,description,species,names,boss,foes],i)=>{
+  const level=expeditionLevel(oldLevel);
   stages[id]={name,level,theme,description,floors:expeditionFloors(id,level,species,names,boss,foes,i+2)};
 });
 

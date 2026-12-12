@@ -1,11 +1,13 @@
 import { createAudio } from './audio.js';
 import { elements, formationGroups, moveDescription, moves, shop, units } from './data.js';
+import { statusInfo } from './battle-master.js';
 import { monsterFamilies } from './bestiary.js';
 import { columns, rows, finalBossId, floorAt, floorKey, stageAvailable, stageCleared, stageOrder, stages } from './dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, removeSymbol } from './encounters.js';
 import {
-  actionTargets, actions, buyItem, editParty, enterDungeon, fieldItemTargets, fieldLeader, finishBattle, learned,
-  living, moveToFront, nextLevel, partyLimit, recruit, rest, restore, result, saveKey, startBattle, stats,
+  actionTargets, actions, buyItem, commandIssue, commandOptions, editParty, enterDungeon, fieldItemTargets,
+  fieldLeader, finishBattle, isGroup, learned, living, moveCost, moveToFront, nextLevel, partyLimit, recruit,
+  resolveMove, rest, restore, result, saveKey, startBattle, stats,
   takeAction, turnQueue, useFieldItem,
 } from './rules.js';
 import { drawWorld, shortestPath, tile, tileAt, viewColumns, viewRows, walkable } from './world.js';
@@ -97,6 +99,7 @@ let beforeBattle;
 let commands = {};
 let orderIndex = 0;
 let picked;
+let pickedTarget;
 let browsingItems = false;
 let resolving = false;
 let encounterSummary;
@@ -406,6 +409,7 @@ function begin(encounter) {
   commands = {};
   orderIndex = 0;
   picked = null;
+  pickedTarget = null;
   browsingItems = false;
   resolving = false;
   announcements = [];
@@ -430,10 +434,11 @@ function battleNotice(text) {
 
 function renderFighters(side) {
   const current = !resolving ? living(active.allies)[orderIndex] : null;
-  const enemyTarget = side==='enemies' && current && picked && moves[picked].target.startsWith('enem');
-  $(side).innerHTML = active[side].map((person,index) => {
-    const marked=enemyTarget && person.hp>0;
-    const arrow=!marked ? '' : moves[picked].target==='enemy'
+  const targets=current && picked ? actionTargets(active,current,picked) : [];
+  const summons=active.summons.filter(unit=>unit.side===side && unit.hp>0);
+  $(side).innerHTML = [...active[side],...summons].map((person,index) => {
+    const marked=side==='enemies' && targets.includes(person);
+    const arrow=!marked ? '' : !isGroup(moves[picked].target)
       ? `<button type="button" class="target-arrow" data-enemy-target="${person.key}" aria-label="${person.name}（敵${index+1}）を狙う"></button>`
       : '<span class="target-arrow target-mark" aria-hidden="true"></span>';
     return `<article data-fighter="${person.key}"
@@ -441,6 +446,9 @@ function renderFighters(side) {
     <div class="fighter-art">${sprite(person.type,side)}${arrow}</div>
     <div class="label"><b>${person.name}</b>${meter(person.hp,person.maxHp)}
       <small>HP ${person.hp}/${person.maxHp}${side === 'allies' ? ' ・ MP ' + person.mp : ''}</small>
+      ${person.statuses.size ? `<div class="statuses">${[...person.statuses.values()].map(entry=>
+        `<span data-status="${entry.id}" data-category="${statusInfo[entry.id].category}" title="${statusInfo[entry.id].description}">
+          ${statusInfo[entry.id].name}${entry.element?'（'+elements[entry.element]+'）':''}${entry.stacks>1?' ×'+entry.stacks:''}・${entry.remaining}</span>`).join('')}</div>` : ''}
     </div></article>`;
   }).join('');
 }
@@ -459,25 +467,31 @@ function renderOrders() {
   const items = available.filter(id=>moves[id].item && remainingItems(id)>0);
   const list = browsingItems ? items : available.filter(id=>!moves[id].item);
   $('commands').innerHTML = list.map(id => {
-    const move = moves[id];
-    return `<button type="button" data-command="${id}" aria-pressed="${picked === id}" ${move.cost > current.mp ? 'disabled' : ''}>
+    const move = resolveMove(current,id);
+    const issue=commandIssue(active,current,id);
+    return `<button type="button" data-command="${id}" aria-pressed="${picked === id}" ${issue ? 'disabled' : ''}>
       ${move.item ? `<img src="${asset(move.sprite)}" width="30" height="30" alt="">` : ''}
-      ${move.name}${move.cost ? `<small>MP ${move.cost}</small>` : move.item ? `<small>残り ${remainingItems(id)}</small>` : ''}
+      ${move.name}${move.cost ? `<small>MP ${moveCost(current,id)}</small>` : move.item ? `<small>残り ${remainingItems(id)}</small>` : ''}
+      ${issue ? `<small>${issue}</small>` : ''}
     </button>`;
   }).join('')+(current && (items.length || browsingItems) ? `<button type="button" data-item-menu>${browsingItems?'技に戻る':'道具'}</button>` : '');
   const detail=$('move-detail');
   detail.hidden=!current || !picked || resolving;
-  detail.textContent=detail.hidden ? '' : moveDescription(picked);
+  detail.textContent=detail.hidden ? '' : moveDescription(picked,resolveMove(current,picked));
   const targets=$('targets');
   targets.innerHTML=!current && orderIndex ? '<button type="button" data-order-back>最後の指示を変更</button>' : '';
   if (!detail.hidden) {
     const shape=moves[picked].target;
     const candidates=actionTargets(active,current,picked);
+    const options=pickedTarget ? commandOptions(active,picked,pickedTarget) : [];
     if (!candidates.length) targets.textContent='今使える対象がいません。';
-    else if (shape==='enemy') targets.textContent='敵の頭上の矢印を選んでください。';
-    else if (['self','allies','enemies'].includes(shape)) {
-      targets.innerHTML='<button type="button" data-confirm-command>'+({self:'防御を指示',allies:'味方全員に使う',enemies:'敵全体に使う'}[shape])+'</button>';
-    } else targets.innerHTML=candidates.map(target=>
+    else if (options.length) targets.innerHTML='<span>効果を指定</span>'+options.map(([value,label])=>
+      `<button type="button" data-command-option="${value}">${label}</button>`).join('');
+    else if (shape==='self' || isGroup(shape)) {
+      const label=picked==='guard'?'防御を指示':({self:'自身に使う',allies:'味方全員に使う',enemies:'敵全体に使う',others:'自身以外の全員に使う'}[shape]);
+      targets.innerHTML='<button type="button" data-confirm-command>'+label+'</button>';
+    } else targets.innerHTML=(candidates.some(target=>target.side==='enemies') ? '<span>敵は頭上の矢印を選んでください。</span>' : '')
+      +candidates.filter(target=>target.side==='allies').map(target=>
       `<button type="button" data-target="${target.key}">${target.name}</button>`).join('');
   }
   $('fight').disabled = orderIndex !== team.length || resolving;
@@ -492,15 +506,24 @@ function renderBattle() {
   renderOrders();
 }
 
-function commitCommand(id, target) {
+function commitCommand(id,target,option) {
   const member = living(active.allies)[orderIndex];
   if (!member) return;
-  commands[member.key] = { id, target };
+  commands[member.key] = { id,target,option };
   orderIndex += 1;
   picked = null;
+  pickedTarget = null;
   browsingItems = false;
   renderBattle();
   ($('commands').querySelector('button:not(:disabled)') ?? $('fight')).focus({preventScroll:true});
+}
+
+function selectBattleTarget(target) {
+  if (commandOptions(active,picked,target).length) {
+    pickedTarget=target;
+    renderBattle();
+    $('targets').querySelector('button')?.focus({preventScroll:true});
+  } else commitCommand(picked,target);
 }
 
 function cue(person, motion, hit) {
@@ -512,11 +535,20 @@ function cue(person, motion, hit) {
   void art.offsetWidth;
   art.style.animation = '';
   if (hit) {
+    fighter.querySelector('.damage')?.remove();
     const label = document.createElement('span');
-    label.className = 'damage' + (hit.heal ? ' heal' : '');
-    label.textContent = (hit.heal ? '+' : '−') + hit.amount;
+    label.className = 'damage' + (hit.heal ? ' heal' : hit.critical ? ' critical' : '');
+    label.textContent = hit.miss ? 'MISS' : (hit.heal ? '+' : '−') + hit.amount;
     fighter.append(label);
   }
+}
+
+function hitText(hit) {
+  if (hit.miss) return hit.victim.name+'への攻撃は外れた';
+  if (hit.revived) return hit.victim.name+'がHP '+hit.amount+'で復活';
+  if (hit.heal) return hit.victim.name+'の'+hit.field.toUpperCase()+' +'+hit.amount;
+  return hit.victim.name+'に '+hit.amount+' ダメージ'+(hit.critical?'（会心）':'')
+    +(hit.weak?'（弱点）':'')+(hit.defeated?'、撃破':'');
 }
 
 async function round() {
@@ -527,23 +559,28 @@ async function round() {
     const event = takeAction(active, turn);
     if (!event) continue;
     battleNotice(event.text);
-    const guarding = event.move.target === 'self';
-    if (guarding) void audio.play('guard');
-    else {
+    if (event.move === moves.guard) void audio.play('guard');
+    else if (event.move) {
       cue(event.person,'attack');
-      if (!event.hits[0]?.heal) void audio.play(event.move.element ? 'cast' : 'slash');
+      if (!event.hits[0]?.heal) void audio.play(event.move.type==='physical' ? 'slash' : 'cast');
     }
     await wait(150);
     if (event.hits.length) {
-      const sound = event.hits[0].heal ? 'heal' : event.hits.some(hit => hit.weak) ? 'weak' : 'hit';
-      void audio.play(sound);
+      const last=Math.max(...event.hits.map(hit=>hit.index ?? 0));
+      for (let i=0;i<=last;i++) {
+        const group=event.hits.filter(hit=>(hit.index ?? 0)===i);
+        if (group.some(hit=>!hit.miss)) void audio.play(group.every(hit=>hit.heal) ? 'heal' : group.some(hit=>hit.weak) ? 'weak' : 'hit');
+        for (const hit of group) cue(hit.victim,hit.heal||hit.miss?'idle':'hit',hit);
+        battleNotice(group.map(hitText).join(' ・ '));
+        if (i<last) await wait(120);
+      }
     }
-    for (const hit of event.hits) cue(hit.victim, hit.heal ? 'idle' : 'hit', hit);
-    if (event.hits.length) {
-      battleNotice(event.hits.map(hit => hit.revived ? `${hit.victim.name}がHP ${hit.amount}で復活`
-        : hit.heal ? `${hit.victim.name}の${hit.field.toUpperCase()} +${hit.amount}`
-        : `${hit.victim.name}に ${hit.amount} ダメージ${hit.weak ? '（弱点）' : ''}${hit.defeated ? '、撃破' : ''}`).join(' ・ '));
+    if (event.hits.length && (event.messages.length || event.after.length)) await wait(150);
+    if (event.messages.length) {
+      battleNotice(event.messages.join(' ・ '));
+      if (event.after.length) await wait(150);
     }
+    if (event.after.length) battleNotice(event.after.join(' ・ '));
     await wait(600);
     renderFighters('allies');
     renderFighters('enemies');
@@ -557,6 +594,7 @@ async function round() {
     orderIndex = 0;
     commands = {};
     picked = null;
+    pickedTarget = null;
     browsingItems = false;
     renderBattle();
   }
@@ -565,6 +603,8 @@ async function round() {
 function conclude() {
   if (audioDialog.open) audioDialog.close();
   encounterSummary = finishBattle(state,active);
+  renderFighters('allies');
+  renderFighters('enemies');
   audio.track(null);
   void audio.play(encounterSummary.outcome === 'loss' ? 'defeat' : 'victory');
   if (encounterSummary.outcome === 'win') removeSymbol(population(),engagedSymbol,performance.now());
@@ -608,7 +648,7 @@ function exitBattle(message) {
 $('orders').addEventListener('click', event => {
   const button = event.target.closest('button:not(:disabled)');
   if (!button || !active || resolving) return;
-  const { command, target, orderBack, itemMenu, confirmCommand } = button.dataset;
+  const { command, target, orderBack, itemMenu, confirmCommand, commandOption } = button.dataset;
   if (orderBack !== undefined) {
     orderIndex -= 1;
     delete commands[living(active.allies)[orderIndex].key];
@@ -616,22 +656,26 @@ $('orders').addEventListener('click', event => {
   }
   if (itemMenu !== undefined) {
     picked = null;
+    pickedTarget = null;
     browsingItems = !browsingItems;
     renderBattle();
     $('commands').querySelector('[data-item-menu]')?.focus({preventScroll:true});
   }
   if (command) {
     picked = command;
+    pickedTarget = null;
     renderBattle();
     ($('enemies').querySelector('[data-enemy-target]') ??
       $('commands').querySelector(`[data-command="${command}"]`))?.focus({preventScroll:true});
   }
-  if (picked && (target || confirmCommand !== undefined)) commitCommand(picked,target);
+  if (picked && target) selectBattleTarget(target);
+  if (picked && confirmCommand !== undefined) commitCommand(picked);
+  if (picked && pickedTarget && commandOption) commitCommand(picked,pickedTarget,commandOption);
 });
 $('enemies').addEventListener('click',event=>{
-  if (!active || resolving || !picked || moves[picked].target!=='enemy') return;
+  if (!active || resolving || !picked || isGroup(moves[picked].target)) return;
   const arrow=event.target.closest('[data-fighter]')?.querySelector('[data-enemy-target]');
-  if (arrow) commitCommand(picked,arrow.dataset.enemyTarget);
+  if (arrow) selectBattleTarget(arrow.dataset.enemyTarget);
 });
 $('enemies').addEventListener('keydown',event=>{
   if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
@@ -646,6 +690,7 @@ $('basic').addEventListener('click', () => {
   for (const person of living(active.allies)) commands[person.key] = { id: 'strike' };
   orderIndex = living(active.allies).length;
   picked = null;
+  pickedTarget = null;
   browsingItems = false;
   renderBattle();
 });

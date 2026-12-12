@@ -1,6 +1,7 @@
 import { wildUnits } from './bestiary.js';
+import { masterLearnSets, masterMoves, masterProfiles, statusInfo } from './battle-master.js';
 
-const technique = (name, cost, power, options = {}) => ({ name, cost, power, target: 'enemy', ...options });
+const technique = (name, cost, power, options = {}) => ({ name, cost, power, target: 'enemy', type: options.element ? 'magic' : 'physical', hits: 1, ...options });
 
 const supplies = [
   ['herb', '星摘み草', 9, 'ally', 'hp', 26],
@@ -34,8 +35,8 @@ export const shop = Object.fromEntries(supplies.map(([id, name, price, target, e
 }));
 
 export const moves = {
-  strike: technique('通常攻撃', 0, 5),
-  guard: technique('防御', 0, 0, { target: 'self' }),
+  strike: technique('通常攻撃', 0, 25),
+  guard: technique('防御', 0, 0, { target: 'self', type: 'support', priority: true }),
   ember: technique('火の刃', 4, 14, { element: 'fire' }),
   flare: technique('紅焔一閃', 8, 18, { element: 'fire', target: 'enemies' }),
   dawn: technique('夜明けの斬り返し', 4, 15),
@@ -45,29 +46,34 @@ export const moves = {
   tide: technique('水の矢', 3, 13, { element: 'water' }),
   surge: technique('青潮', 7, 14, { element: 'water', target: 'enemies' }),
   gust: technique('風切り', 3, 11, { element: 'wind', target: 'enemies' }),
-  bolt: technique('雷針', 4, 17, { element: 'light' }),
+  bolt: technique('雷針', 4, 17, { element: 'thunder' }),
   tremor: technique('砕石の拳', 4, 17, { element: 'earth' }),
-  frost: technique('氷のとげ', 4, 15, { element: 'water' }),
+  frost: technique('氷のとげ', 4, 15, { element: 'ice' }),
   shine: technique('光の輪', 5, 14, { element: 'light', target: 'enemies' }),
   shade: technique('影の羽', 4, 16, { element: 'dark' }),
   dust: technique('砂煙', 2, 8, { element: 'earth', target: 'enemies' }),
   poison: technique('棘飛ばし', 2, 11, { element: 'earth' }),
   wail: technique('残響', 4, 12, { element: 'dark', target: 'enemies' }),
-  glacier: technique('氷晶の矢', 7, 23, { element: 'water' }),
-  pyre: technique('熔火の剣', 8, 25, { element: 'fire' }),
-  cyclone: technique('天翔の旋風', 8, 19, { element: 'wind', target: 'enemies' }),
-  quake: technique('震天の一撃', 8, 18, { element: 'earth', target: 'enemies' }),
-  thunderstorm: technique('閃雷の連鎖', 8, 19, { element: 'light', target: 'enemies' }),
-  undertow: technique('深海の逆潮', 8, 19, { element: 'water', target: 'enemies' }),
-  wardlight: technique('祈りの光', 9, 27, { target: 'allies' }),
-  moonfang: technique('宵月の牙', 8, 26, { element: 'dark' }),
+  ...masterMoves,
   ...Object.fromEntries(Object.entries(shop).map(([id, item]) => [id, technique(item.name, 0, item.power, { ...item, item: id })])),
 };
 
-export const elements = { fire:'炎', water:'水・氷', wind:'風', earth:'土', light:'光・雷', dark:'闇' };
+export const elements = { fire:'炎', water:'水', ice:'氷', thunder:'雷', wind:'風', earth:'土', light:'光', dark:'闇', space:'空間' };
 
-export function moveDescription(id) {
-  const move = moves[id];
+export function moveDescription(id, move = moves[id]) {
+  if (move.level) {
+    const parts=[move.description];
+    if (move.hits) parts.push('威力 '+move.power+' × '+move.hits+'発'+(move.element?'（'+elements[move.element]+'）':''));
+    if (move.ratio) parts.push('回復倍率 '+Math.round(move.ratio*100)+'%');
+    if (move.priority) parts.push('先制');
+    for (const [op,status,scope,chance,turns,limit] of move.effects) {
+      const name=statusInfo[status]?.name ?? status;
+      const receiver={self:'自身',enemies:'敵全体',allies:'味方全体',others:'自身以外',target:'対象'}[scope];
+      parts.push(`${receiver}に${name}${{apply:'付与',remove:'解除',consume:'消費'}[op]}${op==='apply'?' '+Math.round(chance*100)+'%・'+turns+'ターン':limit?' 最大'+limit+'件':''}`);
+    }
+    if (move.condition) parts.push(move.condition);
+    return parts.filter(Boolean).map(part=>part.replace(/。$/u,'')).join('。 ')+'。';
+  }
   if (id === 'guard') return '自分を守り、このラウンドに受けるダメージを半分以下に抑える。';
   if (id === 'strike') return '敵1体に武器で攻撃する。MP消費なし。';
   if (move.target === 'fallen') return '戦闘不能の味方1人を、最大HPの50%で復活させる。';
@@ -83,51 +89,71 @@ export function moveDescription(id) {
 const character = (name, sprite, hp, mp, atk, def, speed, skills, extra = {}) =>
   ({ name, sprite, hp, mp, atk, def, speed, skills, ...extra });
 
+const player = (name, sprite, legacyHp, legacyMp) => ({ name, sprite, legacyHp, legacyMp, skills: masterLearnSets.get(sprite) });
+
+export const levelLimit = 100;
+
+export function stats(id, level) {
+  const unit = units[id];
+  const profile = masterProfiles[unit.sprite];
+  const growth = level-1;
+  if (profile) {
+    const [hp,mp,atk,def,magic,resist,speed]=profile.start.map((base,i)=>
+      Math.round(base+(profile.end[i]-base)*growth/99));
+    return {hp,mp,atk,def,magic,resist,speed};
+  }
+  return {
+    hp: unit.hp*9+growth*(35+unit.hp), mp: unit.mp*6+growth*18,
+    atk: unit.atk*4+growth*5, def: unit.def*6+growth*5,
+    magic: unit.atk*4+growth*5, resist: unit.def*6+growth*5, speed: unit.speed*4+growth*5,
+  };
+}
+
 export const officers = ['shuka', 'seira', 'param', 'lua', 'quina', 'sorbet', 'lumi', 'shino'];
 
 export const units = {
-  mikado: character('ミカド', 'C000161', 41, 11, 14, 7, 10, [[2, 'dawn'], [4, 'comet']]),
-  homura: character('ホムラ', 'C000129', 36, 12, 15, 6, 12, [[2, 'ember'], [4, 'flare']]),
-  shuka: character('シュカ', 'C000145', 32, 17, 9, 5, 13, [[1, 'mend'], [3, 'balm']]),
-  sui: character('スイ', 'C000130', 34, 16, 11, 6, 9, [[2, 'tide'], [4, 'surge']]),
-  fuu: character('フウ', 'C000131', 30, 13, 11, 5, 17, [[2, 'gust'], [4, 'dawn']]),
-  rai: character('ライ', 'C000132', 33, 14, 12, 5, 15, [[2, 'bolt'], [4, 'shine']]),
-  yuki: character('ユキ', 'C000134', 35, 14, 12, 7, 8, [[2, 'frost'], [4, 'surge']]),
-  chika: character('チカ', 'C000133', 44, 10, 14, 10, 7, [[2, 'tremor'], [4, 'dust']]),
-  hikari: character('ヒカリ', 'C000135', 34, 16, 10, 7, 10, [[1, 'mend'], [3, 'shine']]),
-  yami: character('ヤミ', 'C000136', 35, 14, 13, 5, 14, [[2, 'shade'], [4, 'wail']]),
-  seira: character('セイラ', 'C000146', 30, 19, 9, 5, 9, [[1, 'mend'], [2, 'poison'], [4, 'surge']]),
-  param: character('パラム', 'C000147', 34, 18, 9, 6, 10, [[1, 'mend'], [2, 'gust'], [4, 'balm']]),
-  lua: character('ルア', 'C000148', 32, 14, 13, 5, 15, [[2, 'bolt'], [4, 'shine']]),
-  quina: character('クイナ', 'C000149', 36, 13, 11, 8, 8, [[1, 'dust'], [3, 'tremor']]),
-  sorbet: character('ソルベ', 'C000150', 39, 11, 14, 8, 9, [[2, 'frost'], [4, 'surge']]),
-  lumi: character('ルミ', 'C000151', 32, 15, 11, 5, 14, [[2, 'dawn'], [4, 'shine']]),
-  shino: character('シノ', 'C000152', 34, 16, 12, 6, 11, [[2, 'shade'], [4, 'wail']]),
-  ayame: character('アヤメ', 'C000160', 29, 15, 12, 5, 18, [[2, 'shade'], [4, 'wail'], [7, 'moonfang']]),
-  mikoto: character('ミコト', 'C000141', 32, 18, 10, 6, 12, [[1, 'mend'], [4, 'shine'], [7, 'wardlight']]),
-  medi: character('メディ', 'C000153', 37, 14, 12, 7, 10, [[1, 'mend'], [4, 'dawn'], [7, 'balm']]),
-  sena: character('セナ', 'C000154', 30, 20, 10, 6, 13, [[2, 'bolt'], [4, 'shine'], [7, 'thunderstorm']]),
-  keto: character('ケト', 'C000155', 33, 20, 8, 7, 10, [[1, 'mend'], [4, 'balm'], [7, 'wardlight']]),
-  wise: character('ワイズ', 'C000156', 31, 19, 10, 7, 11, [[2, 'shade'], [4, 'comet'], [7, 'thunderstorm']]),
-  shizu: character('シズ', 'C000157', 34, 18, 9, 8, 8, [[1, 'mend'], [4, 'shine'], [7, 'wardlight']]),
-  schmeer: character('シュミール', 'C000158', 41, 11, 14, 8, 8, [[2, 'ember'], [4, 'tremor'], [7, 'quake']]),
-  mizel: character('ミゼル', 'C000159', 30, 20, 10, 5, 9, [[2, 'bolt'], [4, 'comet'], [7, 'undertow']]),
-  sakuya: character('サクヤ', 'C000137', 32, 16, 11, 6, 13, [[1, 'mend'], [4, 'gust'], [7, 'cyclone']]),
-  konoha: character('コノハ', 'C000138', 35, 14, 13, 6, 12, [[2, 'dawn'], [4, 'tide'], [7, 'glacier']]),
-  chiaki: character('チアキ', 'C000139', 34, 13, 13, 7, 14, [[2, 'ember'], [4, 'dawn'], [7, 'flare']]),
-  mafuyu: character('マフユ', 'C000140', 31, 15, 13, 5, 16, [[2, 'frost'], [4, 'surge'], [7, 'glacier']]),
-  charles: character('シャルル', 'C000142', 38, 15, 13, 8, 11, [[2, 'dawn'], [4, 'shine'], [7, 'comet']]),
-  asche: character('アッシェ', 'C000143', 39, 12, 14, 7, 12, [[2, 'tremor'], [4, 'dust'], [7, 'quake']]),
-  hele: character('ヘレ', 'C000144', 33, 16, 13, 6, 14, [[2, 'shade'], [4, 'dawn'], [7, 'moonfang']]),
-  luciferia: character('ルシフェリア', 'C000193', 36, 19, 12, 7, 11, [[2, 'shine'], [4, 'comet'], [7, 'thunderstorm']]),
-  leviana: character('レヴィアナ', 'C000194', 37, 18, 11, 8, 9, [[2, 'tide'], [4, 'surge'], [7, 'undertow']]),
-  satania: character('サタニア', 'C000195', 39, 13, 15, 6, 11, [[2, 'ember'], [4, 'flare'], [7, 'pyre']]),
-  fina: character('フィナ', 'C000196', 32, 19, 10, 7, 8, [[2, 'bolt'], [4, 'dust'], [7, 'thunderstorm']]),
-  monica: character('モニカ', 'C000197', 35, 16, 11, 7, 13, [[2, 'tremor'], [4, 'shine'], [7, 'quake']]),
-  bell: character('ベル', 'C000198', 40, 17, 11, 7, 9, [[1, 'mend'], [4, 'balm'], [7, 'pyre']]),
-  astilia: character('アスティリア', 'C000199', 34, 18, 12, 6, 14, [[2, 'shade'], [4, 'wail'], [7, 'moonfang']]),
-  yuri: character('ユーリ', 'C000226', 31, 18, 9, 6, 15, [[1, 'mend'], [4, 'gust'], [7, 'balm']]),
-  aera: character('アエラ', 'C000225', 29, 14, 14, 5, 19, [[2, 'shade'], [4, 'gust'], [7, 'moonfang']]),
+  mikado: player('ミカド', 'C000161', 41, 11),
+  homura: player('ホムラ', 'C000129', 36, 12),
+  shuka: player('シュカ', 'C000145', 32, 17),
+  sui: player('スイ', 'C000130', 34, 16),
+  fuu: player('フウ', 'C000131', 30, 13),
+  rai: player('ライ', 'C000132', 33, 14),
+  yuki: player('ユキ', 'C000134', 35, 14),
+  chika: player('チカ', 'C000133', 44, 10),
+  hikari: player('ヒカリ', 'C000135', 34, 16),
+  yami: player('ヤミ', 'C000136', 35, 14),
+  seira: player('セイラ', 'C000146', 30, 19),
+  param: player('パラム', 'C000147', 34, 18),
+  lua: player('ルア', 'C000148', 32, 14),
+  quina: player('クイナ', 'C000149', 36, 13),
+  sorbet: player('ソルベ', 'C000150', 39, 11),
+  lumi: player('ルミ', 'C000151', 32, 15),
+  shino: player('シノ', 'C000152', 34, 16),
+  ayame: player('アヤメ', 'C000160', 29, 15),
+  mikoto: player('ミコト', 'C000141', 32, 18),
+  medi: player('メディ', 'C000153', 37, 14),
+  sena: player('セナ', 'C000154', 30, 20),
+  keto: player('ケト', 'C000155', 33, 20),
+  wise: player('ワイズ', 'C000156', 31, 19),
+  shizu: player('シズ', 'C000157', 34, 18),
+  schmeer: player('シュミール', 'C000158', 41, 11),
+  mizel: player('ミゼル', 'C000159', 30, 20),
+  sakuya: player('サクヤ', 'C000137', 32, 16),
+  konoha: player('コノハ', 'C000138', 35, 14),
+  chiaki: player('チアキ', 'C000139', 34, 13),
+  mafuyu: player('マフユ', 'C000140', 31, 15),
+  charles: player('シャルル', 'C000142', 38, 15),
+  asche: player('アッシェ', 'C000143', 39, 12),
+  hele: player('ヘレ', 'C000144', 33, 16),
+  luciferia: player('ルシフェリア', 'C000193', 36, 19),
+  leviana: player('レヴィアナ', 'C000194', 37, 18),
+  satania: player('サタニア', 'C000195', 39, 13),
+  fina: player('フィナ', 'C000196', 32, 19),
+  monica: player('モニカ', 'C000197', 35, 16),
+  bell: player('ベル', 'C000198', 40, 17),
+  astilia: player('アスティリア', 'C000199', 34, 18),
+  yuri: player('ユーリ', 'C000226', 31, 18),
+  aera: player('アエラ', 'C000225', 29, 14),
   scarab: character('晶殻虫', 'scarab', 17, 4, 7, 3, 6, [[2, 'dust']], { weak: 'fire', wild: true }),
   fox: character('こだま狐', 'fox', 19, 6, 8, 2, 11, [[2, 'gust']], { weak: 'earth', wild: true }),
   bloom: character('棘つぼみ', 'bloom', 16, 6, 7, 3, 7, [[1, 'poison']], { weak: 'fire', wild: true }),
