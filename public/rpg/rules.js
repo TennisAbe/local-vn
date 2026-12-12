@@ -141,6 +141,14 @@ export function editParty(state, id) {
   return true;
 }
 
+export const fieldLeader = state => state.party.includes('mikado') ? 'mikado' : state.party[0];
+
+export function moveToFront(state, id) {
+  if (state.party.includes('mikado') || id === state.party[0] || !state.party.includes(id)) return false;
+  state.party = [id, ...state.party.filter(member => member !== id)];
+  return true;
+}
+
 function actor(type, key, side, level, current) {
   const maximum = stats(type, level);
   return { type, key, side, level, hp: current?.hp ?? maximum.hp, mp: current?.mp ?? maximum.mp,

@@ -146,6 +146,7 @@ dialog button{min-height:38px}
 .dialog-line{display:flex;justify-content:space-between;align-items:center;gap:9px;padding:6px 0;border-top:1px solid #e4bd7926}
 .dialog-line small,.dialog-note{color:var(--muted)}
 .dialog-line>div{min-width:0}
+.formation-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:5px}
 .dialog-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:5px}
 .growth{padding:8px 11px;border:1px solid #ba9a7157;border-radius:6px;background:#30283a;color:#f4d79f}
 .catalog-filter{display:flex;align-items:center;gap:10px;color:var(--muted)}

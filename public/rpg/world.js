@@ -1,4 +1,5 @@
 import { columns, rows, floorAt, floorKey, stages } from './dungeons.js';
+import { units } from './data.js';
 
 export const tile = 24;
 export const viewColumns = 21;
@@ -259,7 +260,28 @@ const walkRow = { down: 0, right: 1, left: 1, up: 2 };
 const walkCell = 112;
 const walkSize = 40;
 
-export function drawWorld(canvas, state, time, imageFor, symbols, hero, pose) {
+function drawLeader(ctx, imageFor, leader, pose, x, y) {
+  const wild = units[leader].wild;
+  const walk = wild ? null : imageFor(leader,'walk');
+  ctx.save();
+  ctx.translate(x+tile/2,y+tile);
+  const left = pose.facing==='left';
+  // Monster sprites face the party. Flip them when they join the party.
+  if (wild ? !left : left) ctx.scale(-1,1);
+  if (walk?.complete && walk.naturalWidth) {
+    ctx.drawImage(walk,pose.frame*walkCell,walkRow[pose.facing]*walkCell,walkCell,walkCell,
+      -walkSize/2,2-walkSize,walkSize,walkSize);
+  } else {
+    const idle = imageFor(leader);
+    if (idle?.complete && idle.naturalWidth) {
+      if (wild) ctx.drawImage(idle,-walkSize/2,1-walkSize-(pose.frame?2:0),walkSize,walkSize);
+      else ctx.drawImage(idle,0,0,224,184,-17,-36,37,35);
+    }
+  }
+  ctx.restore();
+}
+
+export function drawWorld(canvas, state, time, imageFor, symbols, leader, pose) {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   const [left,top]=camera(canvas,pose).map(value=>Math.round(value*tile));
@@ -278,15 +300,5 @@ export function drawWorld(canvas, state, time, imageFor, symbols, hero, pose) {
   const x = Math.round(pose.x * tile) - left;
   const y = Math.round(pose.y * tile) - top;
   ink(ctx, '#111824c9', x + 4, y + 19, 16, 5);
-  if (hero.complete && hero.naturalWidth) {
-    ctx.save();
-    ctx.translate(x + tile / 2, y + tile);
-    if (pose.facing === 'left') ctx.scale(-1,1);
-    ctx.drawImage(hero, pose.frame * walkCell, walkRow[pose.facing] * walkCell, walkCell, walkCell,
-      -walkSize / 2, -walkSize + 2, walkSize, walkSize);
-    ctx.restore();
-  } else {
-    const idle = imageFor('mikado');
-    if (idle?.complete && idle.naturalWidth) ctx.drawImage(idle, 0, 0, 224, 184, x - 5, y - 12, 37, 35);
-  }
+  drawLeader(ctx,imageFor,leader,pose,x,y);
 }

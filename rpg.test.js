@@ -5,8 +5,8 @@ import { monsterFamilies, wildUnits } from './public/rpg/bestiary.js';
 import { audioSettings } from './public/rpg/audio.js';
 import { floorAt, stageAvailable, stageCleared, stageOrder, stages } from './public/rpg/dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, poolFor, removeSymbol, respawnDelay } from './public/rpg/encounters.js';
-import { actionTargets, buyItem, editParty, enterDungeon, finishBattle, learned, living, newGame, restore,
-  startBattle, stats, takeAction, turnQueue, useFieldItem } from './public/rpg/rules.js';
+import { actionTargets, buyItem, editParty, enterDungeon, fieldLeader, finishBattle, learned, living, moveToFront,
+  newGame, recruit, restore, startBattle, stats, takeAction, turnQueue, useFieldItem } from './public/rpg/rules.js';
 import { shortestPath, walkable } from './public/rpg/world.js';
 
 const fixed = () => .5;
@@ -74,6 +74,24 @@ test('シンボルの戦闘は味方と敵を最大4人に制限する', () => {
   assert.equal(editParty(game, 'sui'), true);
   assert.equal(editParty(game, 'fuu'), true);
   assert.throws(() => startBattle(game, { foes: [...encounter.foes, 'fox'] }), RangeError);
+});
+
+test('ミカドが不在の時は先頭の仲間がマップを歩き、編成順を引き継ぐ', () => {
+  const state=newGame();
+  assert.equal(fieldLeader(state),'mikado');
+  assert.equal(moveToFront(state,'shuka'),false);
+  assert(editParty(state,'mikado'));
+  assert.equal(fieldLeader(state),'homura');
+  assert(moveToFront(state,'shuka'));
+  assert.deepEqual(state.party,['shuka','homura','sui']);
+  assert.equal(fieldLeader(restore(JSON.stringify(state))),'shuka');
+  assert(recruit(state,'fox'));
+  assert(editParty(state,'fox'));
+  assert(moveToFront(state,'fox'));
+  assert.equal(fieldLeader(state),'fox');
+  assert(editParty(state,'sui'));
+  assert(editParty(state,'mikado'));
+  assert.equal(fieldLeader(state),'mikado');
 });
 
 test('副官8人を編成でき、既存の冒険には未加入の副官だけが加わる', () => {

@@ -4,8 +4,8 @@ import { monsterFamilies } from './bestiary.js';
 import { columns, rows, finalBossId, floorAt, floorKey, stageAvailable, stageCleared, stageOrder, stages } from './dungeons.js';
 import { advancePopulation, createPopulation, describeEncounter, enemyAt, removeSymbol } from './encounters.js';
 import {
-  actionTargets, actions, buyItem, editParty, enterDungeon, fieldItemTargets, finishBattle, learned,
-  living, nextLevel, partyLimit, recruit, rest, restore, result, saveKey, startBattle, stats,
+  actionTargets, actions, buyItem, editParty, enterDungeon, fieldItemTargets, fieldLeader, finishBattle, learned,
+  living, moveToFront, nextLevel, partyLimit, recruit, rest, restore, result, saveKey, startBattle, stats,
   takeAction, turnQueue, useFieldItem,
 } from './rules.js';
 import { drawWorld, shortestPath, tile, tileAt, viewColumns, viewRows, walkable } from './world.js';
@@ -44,20 +44,19 @@ let stored;
 try { stored = localStorage.getItem(saveKey); } catch {}
 const state = restore(stored);
 if (!walkable(state,state.x,state.y)) [state.x,state.y]=floorAt(state).camp;
-const images={};
+const images=new Map();
 const floors=new Map();
-const fieldSprite = new Image();
-fieldSprite.src = asset(units.mikado.sprite + '-walk');
 const stepDuration = 185;
 
-function imageFor(id) {
-  if (!images[id]) {
-    const unit=units[id];
+function imageFor(id, motion='idle') {
+  const unit=units[id];
+  const name=unit.wild ? unit.sprite : unit.sprite+'-'+motion;
+  if (!images.has(name)) {
     const image=new Image();
-    image.src=asset(unit.sprite+(unit.wild?'':'-idle'));
-    images[id]=image;
+    image.src=asset(name);
+    images.set(name,image);
   }
-  return images[id];
+  return images.get(name);
 }
 
 function population() {
@@ -78,7 +77,7 @@ function fieldPosition(time) {
 
 function paintField(time) {
   const {x,y,progress}=fieldPosition(time);
-  drawWorld($('map'),state,time,imageFor,population().symbols,fieldSprite,{
+  drawWorld($('map'),state,time,imageFor,population().symbols,fieldLeader(state),{
     x,y,
     facing,
     frame: travel && (progress < .32 || progress >= .67) ? stride : 0,
@@ -152,6 +151,8 @@ function renderPalace() {
 
 function renderField() {
   const stage=stages[state.stage];
+  const leader = fieldLeader(state);
+  imageFor(leader,'walk');
   $('palace').hidden=!state.inPalace;
   $('dungeon-field').hidden=state.inPalace;
   $('camp').textContent=state.inPalace ? '休憩所' : '野営地';
@@ -172,12 +173,13 @@ function renderField() {
     return `<article class="member">
       <div class="member-portrait">${sprite(id)}</div>
       <div class="member-info">
-        <div class="member-line"><b>${units[id].name}</b><small>Lv.${member.level}</small></div>
+        <div class="member-line"><b>${units[id].name}</b><small>${id===leader ? '先頭 ・ ' : ''}Lv.${member.level}</small></div>
         <div class="resource"><span>HP</span>${meter(member.hp,max.hp)}<span>${member.hp}/${max.hp}</span></div>
         <div class="resource"><span>MP</span>${meter(member.mp,max.mp,'mp')}<span>${member.mp}/${max.mp}</span></div>
       </div>
     </article>`;
   }).join('');
+  $('map').setAttribute('aria-label',units[leader].name+'が先頭のフィールド。矢印キー、WASD、移動ボタンまたはマップをクリックして移動');
   if (!state.inPalace && !walking) paintField(performance.now());
 }
 
@@ -201,8 +203,10 @@ function open(title, content) {
 }
 
 function showFormation() {
-  const roster = Object.entries(state.members);
-  open('パーティ編成', `<p class="dialog-note">編成中 ${state.party.length} / ${partyLimit}</p>${roster.map(([id, member]) => {
+  const roster = [...state.party, ...Object.keys(state.members).filter(id=>!state.party.includes(id))];
+  const leader=fieldLeader(state);
+  open('パーティ編成', `<p class="dialog-note">編成中 ${state.party.length} / ${partyLimit} ・ マップ先頭 ${units[leader].name}</p>${roster.map(id => {
+    const member=state.members[id];
     const inParty = state.party.includes(id);
     const skills = learned(id, member.level).map(skill => moves[skill].name).join(' ・ ') || '通常攻撃';
     const xp = nextLevel(member.level);
@@ -210,7 +214,8 @@ function showFormation() {
       : state.party.length >= partyLimit || member.hp === 0;
     return `<div class="dialog-line"><div><b>${units[id].name}</b> <small>Lv.${member.level} · ${xp ? `${member.xp}/${xp} EXP` : '最高レベル'}</small>
       <p class="dialog-note">${skills}</p></div>
-      <button type="button" data-roster="${id}" ${disabled ? 'disabled' : ''}>${inParty ? '外す' : '加える'}</button></div>`;
+      <div class="formation-actions">${inParty && leader!=='mikado' && id!==leader ? `<button type="button" data-party-front="${id}">先頭にする</button>` : ''}
+      <button type="button" data-roster="${id}" ${disabled ? 'disabled' : ''}>${inParty ? '外す' : '加える'}</button></div></div>`;
   }).join('')}`);
 }
 
@@ -706,7 +711,7 @@ $('dialog-content').addEventListener('click', event => {
     void audio.play('treasure');
     save();
   }
-  if (data.roster && editParty(state,data.roster)) {
+  if ((data.roster && editParty(state,data.roster)) || (data.partyFront && moveToFront(state,data.partyFront))) {
     save(); renderField(); showFormation();
   }
   if (data.item || data.inventory !== undefined) showInventory(data.item);

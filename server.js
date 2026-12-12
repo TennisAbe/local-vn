@@ -409,7 +409,7 @@ async function characterSettings(req, res, id) {
 }
 
 const battleAssets = Object.values(battleUnits).flatMap(({ sprite, wild }) =>
-  wild ? [sprite] : ['idle', 'attack', 'hit'].map(motion => sprite + '-' + motion));
+  wild ? [sprite] : ['idle', 'attack', 'hit', 'walk'].map(motion => sprite + '-' + motion));
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/rpg', ['rpg/index.html', 'text/html; charset=utf-8']],
@@ -419,7 +419,7 @@ const files = new Map([
     ['/rpg/' + name + '.js', ['rpg/' + name + '.js', 'text/javascript; charset=utf-8']]),
   ...audioFiles.map(name => ['/rpg/audio/' + name,
     ['rpg/audio/' + name, name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav']]),
-  ...['arena', 'C000161-walk', ...battleAssets, ...Object.values(battleShop).map(item => item.sprite)].map(name =>
+  ...['arena', ...battleAssets, ...Object.values(battleShop).map(item => item.sprite)].map(name =>
     ['/rpg/assets/' + name + '.webp', ['rpg/assets/' + name + '.webp', 'image/webp']]),
   ['/character-editor.js', ['character-editor.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
